@@ -1,0 +1,26 @@
+package com.example.miuix.todo.core.navigation
+
+import kotlinx.serialization.Serializable
+import top.yukonga.miuix.kmp.nav.core.NavKey
+
+@Serializable
+sealed interface TodoRoute : NavKey {
+    @Serializable
+    data object Main : TodoRoute
+
+    @Serializable
+    data class EditTask(val id: String? = null, val epochDay: Long? = null) : TodoRoute
+
+    @Serializable
+    data class EditEvent(val id: String? = null, val epochDay: Long? = null) : TodoRoute
+
+    @Serializable
+    data object Stats : TodoRoute
+
+    @Serializable
+    data object Habits : TodoRoute
+
+    @Serializable
+    data object About : TodoRoute
+
+}

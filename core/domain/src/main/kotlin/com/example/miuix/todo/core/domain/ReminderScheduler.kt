@@ -1,0 +1,13 @@
+package com.example.miuix.todo.core.domain
+
+data class ReminderSpec(
+    val taskId: String,
+    val title: String,
+    val triggerAtMillis: Long,
+)
+
+interface ReminderScheduler {
+    suspend fun schedule(spec: ReminderSpec)
+    suspend fun cancel(taskId: String)
+    suspend fun rescheduleAll(reminders: List<ReminderSpec>)
+}
