@@ -15,11 +15,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.miuix.todo.core.domain.TaskStatsUseCase
 import com.example.miuix.todo.core.domain.TaskRepository
 import com.example.miuix.todo.core.designsystem.BackNavigationButton
+import com.example.miuix.todo.core.designsystem.TodoTopAppBar
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -27,7 +27,7 @@ fun StatsScreen(repository: TaskRepository, onBack: () -> Unit) {
     val report = TaskStatsUseCase(repository)().collectAsStateWithLifecycle(null).value
     Scaffold(
         topBar = {
-            TopAppBar(
+            TodoTopAppBar(
                 title = "统计报表",
                 navigationIcon = { BackNavigationButton(onBack) },
             )

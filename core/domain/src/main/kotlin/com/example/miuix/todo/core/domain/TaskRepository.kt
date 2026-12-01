@@ -16,7 +16,12 @@ interface TaskRepository {
     fun observeEvents(month: LocalDate): Flow<List<CalendarEvent>>
     fun observeEvent(id: String): Flow<CalendarEvent?>
     suspend fun create(task: Task)
+    suspend fun createList(list: TaskList)
+    suspend fun updateList(list: TaskList)
+    suspend fun deleteList(id: String)
     suspend fun createTag(tag: Tag)
+    suspend fun updateTag(tag: Tag)
+    suspend fun deleteTag(id: String)
     suspend fun createEvent(event: CalendarEvent)
     suspend fun updateEvent(event: CalendarEvent)
     suspend fun deleteEvent(id: String)

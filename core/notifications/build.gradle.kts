@@ -8,4 +8,5 @@ dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:domain"))
     implementation(libs.androidx.core)
+    implementation(libs.kotlinx.coroutines)
 }

@@ -10,12 +10,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.miuix.todo.core.domain.AppSettingsRepository
+import com.example.miuix.todo.core.designsystem.TodoTopAppBar
 import com.example.miuix.todo.core.model.AppThemeMode
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
@@ -33,7 +33,7 @@ fun SettingsScreen(
     val settings by repository.settings.collectAsStateWithLifecycle(com.example.miuix.todo.core.model.AppSettings())
     val scope = rememberCoroutineScope()
     val scrollBehavior = MiuixScrollBehavior()
-    Scaffold(topBar = { TopAppBar(title = "设置", scrollBehavior = scrollBehavior) }) { padding ->
+    Scaffold(topBar = { TodoTopAppBar(title = "设置", scrollBehavior = scrollBehavior) }) { padding ->
         LazyColumn(contentPadding = padding, modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)) {
             item {
                 SmallTitle("外观")

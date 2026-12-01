@@ -9,5 +9,5 @@ data class ReminderSpec(
 interface ReminderScheduler {
     suspend fun schedule(spec: ReminderSpec)
     suspend fun cancel(taskId: String)
-    suspend fun rescheduleAll(reminders: List<ReminderSpec>)
+    suspend fun rescheduleAll(loadReminders: suspend () -> List<ReminderSpec>)
 }

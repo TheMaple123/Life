@@ -58,7 +58,19 @@ class InMemoryTaskRepository : TaskRepository {
     override fun observeEvent(id: String): Flow<CalendarEvent?> = events.map { all -> all.firstOrNull { it.id == id } }
 
     override suspend fun create(task: Task) { tasks.update { it + task } }
+    override suspend fun createList(list: TaskList) { lists.update { values -> values.filterNot { it.id == list.id } + list } }
+    override suspend fun updateList(list: TaskList) { createList(list) }
+    override suspend fun deleteList(id: String) {
+        val replacementId = lists.value.firstOrNull { it.id != id }?.id ?: return
+        tasks.update { values -> values.map { if (it.listId == id) it.copy(listId = replacementId) else it } }
+        lists.update { values -> values.filterNot { it.id == id } }
+    }
     override suspend fun createTag(tag: Tag) { tags.update { values -> values + tag } }
+    override suspend fun updateTag(tag: Tag) { tags.update { values -> values.map { if (it.id == tag.id) tag else it } } }
+    override suspend fun deleteTag(id: String) {
+        tasks.update { values -> values.map { it.copy(tagIds = it.tagIds - id) } }
+        tags.update { values -> values.filterNot { it.id == id } }
+    }
     override suspend fun createEvent(event: CalendarEvent) { events.update { values -> values.filterNot { it.id == event.id } + event } }
     override suspend fun updateEvent(event: CalendarEvent) { createEvent(event) }
     override suspend fun deleteEvent(id: String) { events.update { values -> values.filterNot { it.id == id } } }

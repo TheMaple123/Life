@@ -1,16 +1,14 @@
 package com.example.miuix.todo.core.database
 
-suspend fun TaskDao.seedDefaults() {
-    if (listCount() == 0) {
-        upsertLists(
-            listOf(
-                TaskListEntity(id = "inbox", name = "收件箱", color = 0xFF3482FF),
-                TaskListEntity(id = "personal", name = "个人", color = 0xFF36D167),
-            )
-        )
-    }
-    if (tagCount() == 0) {
-        upsertTag(TagEntity(id = "work", name = "工作"))
-        upsertTag(TagEntity(id = "personal", name = "个人"))
-    }
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+internal fun SupportSQLiteDatabase.seedDefaults() {
+    execSQL(
+        "INSERT INTO task_lists (id, name, color) VALUES (?, ?, ?), (?, ?, ?)",
+        arrayOf<Any>("inbox", "收件箱", 0xFF3482FFL, "personal", "个人", 0xFF36D167L),
+    )
+    execSQL(
+        "INSERT INTO tags (id, name) VALUES (?, ?), (?, ?)",
+        arrayOf("work", "工作", "personal", "个人"),
+    )
 }

@@ -18,6 +18,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.miuix.todo.core.domain.TaskRepository
 import com.example.miuix.todo.core.designsystem.BackNavigationButton
+import com.example.miuix.todo.core.designsystem.TodoTopAppBar
 import com.example.miuix.todo.core.model.CalendarEvent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -25,7 +26,6 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import java.time.LocalDate
 import kotlinx.coroutines.launch
@@ -55,7 +55,7 @@ fun EventEditorScreen(
     }
     Scaffold(
         topBar = {
-            TopAppBar(
+            TodoTopAppBar(
                 title = if (eventId == null) "新建事件" else "编辑事件",
                 navigationIcon = { BackNavigationButton(onDone) },
             )

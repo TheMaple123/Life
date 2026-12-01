@@ -36,6 +36,12 @@ abstract class TodoDatabase : RoomDatabase() {
             context.applicationContext,
             TodoDatabase::class.java,
             "miuix-todo.db",
-        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+            .addCallback(object : Callback() {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    db.seedDefaults()
+                }
+            })
+            .build()
     }
 }

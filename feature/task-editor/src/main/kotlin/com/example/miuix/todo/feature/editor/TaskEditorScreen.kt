@@ -23,9 +23,11 @@ import com.example.miuix.todo.core.domain.ReminderScheduler
 import com.example.miuix.todo.core.domain.ReminderSpec
 import com.example.miuix.todo.core.domain.TaskRepository
 import com.example.miuix.todo.core.model.Task
+import com.example.miuix.todo.core.model.TaskList
 import com.example.miuix.todo.core.model.TaskPriority
 import com.example.miuix.todo.core.model.TaskQuery
 import com.example.miuix.todo.core.designsystem.BackNavigationButton
+import com.example.miuix.todo.core.designsystem.TodoTopAppBar
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -37,7 +39,6 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -53,6 +54,7 @@ fun TaskEditorScreen(
     val existing by (taskId?.let(repository::observeTask) ?: kotlinx.coroutines.flow.flowOf(null))
         .collectAsStateWithLifecycle(initialValue = null)
     val tags by repository.observeTags().collectAsStateWithLifecycle(emptyList())
+    val lists by repository.observeLists().collectAsStateWithLifecycle(emptyList())
     val childTaskFlow = remember(taskId) {
         taskId?.let { repository.observeTasks(TaskQuery(parentId = it, includeCompleted = true)) }
             ?: kotlinx.coroutines.flow.flowOf(emptyList())
@@ -69,6 +71,7 @@ fun TaskEditorScreen(
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
     var initialized by rememberSaveable(taskId) { mutableStateOf(false) }
     var selectedTagIds by remember(taskId) { mutableStateOf(emptySet<String>()) }
+    var selectedListId by rememberSaveable(taskId) { mutableStateOf("inbox") }
     var subtaskDraft by rememberSaveable(taskId) { mutableStateOf("") }
     val newSubtaskTitles = remember(taskId) { mutableStateListOf<String>() }
     val scope = rememberCoroutineScope()
@@ -85,12 +88,13 @@ fun TaskEditorScreen(
         dueTimeText = task.dueTime?.toLocalTime()?.toString()?.take(5).orEmpty()
         reminderTimeText = task.reminderAt?.toLocalTime()?.toString()?.take(5) ?: "09:00"
         selectedTagIds = task.tagIds
+        selectedListId = task.listId
         initialized = true
     }
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            TodoTopAppBar(
                 title = if (taskId == null) "新建任务" else "编辑任务",
                 navigationIcon = { BackNavigationButton(onDone) },
             )
@@ -127,6 +131,12 @@ fun TaskEditorScreen(
             item {
                 SmallTitle("任务属性")
                 Card(modifier = Modifier.padding(horizontal = 12.dp)) {
+                    OverlayDropdownPreference(
+                        title = "清单",
+                        items = lists.map(TaskList::name),
+                        selectedIndex = lists.indexOfFirst { it.id == selectedListId }.coerceAtLeast(0),
+                        onSelectedIndexChange = { index -> lists.getOrNull(index)?.let { selectedListId = it.id } },
+                    )
                     OverlayDropdownPreference(
                         title = "优先级",
                         items = listOf("无", "低", "中", "高"),
@@ -234,7 +244,7 @@ fun TaskEditorScreen(
                                         dueTime = dueDate?.let { date -> dueTime?.let(date::atTime) },
                                         tagIds = selectedTagIds,
                                     ) ?: Task(
-                                        title = title.trim(), note = note.trim(), listId = "inbox", dueDate = dueDate,
+                                        title = title.trim(), note = note.trim(), listId = lists.firstOrNull { it.id == selectedListId }?.id ?: lists.firstOrNull()?.id.orEmpty(), dueDate = dueDate,
                                         priority = TaskPriority.entries[priorityIndex],
                                         repeatRule = listOf(null, "DAILY", "WEEKLY")[repeatIndex],
                                         reminderAt = reminderAt,

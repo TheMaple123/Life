@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.miuix.todo.core.domain.HabitRepository
 import com.example.miuix.todo.core.designsystem.BackNavigationButton
+import com.example.miuix.todo.core.designsystem.TodoTopAppBar
 import com.example.miuix.todo.core.model.Habit
 import com.example.miuix.todo.core.model.HabitLog
 import kotlinx.coroutines.launch
@@ -27,7 +28,6 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import java.time.LocalDate
 
 @Composable
@@ -37,7 +37,7 @@ fun HabitsScreen(repository: HabitRepository, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     Scaffold(
         topBar = {
-            TopAppBar(
+            TodoTopAppBar(
                 title = "习惯",
                 navigationIcon = { BackNavigationButton(onBack) },
             )

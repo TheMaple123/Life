@@ -9,7 +9,9 @@ import com.example.miuix.todo.core.model.TaskList
 import com.example.miuix.todo.core.model.TaskQuery
 import com.example.miuix.todo.core.model.TaskStatus
 import com.example.miuix.todo.core.model.Tag
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -30,7 +32,7 @@ class RoomTaskRepository(private val dao: TaskDao) : TaskRepository {
             .filter { requestedDate == null || OccurrenceCalculator.occursOn(it, requestedDate) }
             .filter { query.search.isBlank() || it.title.contains(query.search, ignoreCase = true) }
             .toList()
-        }
+        }.flowOn(Dispatchers.Default)
     }
 
     override fun observeTask(id: String): Flow<Task?> = dao.observeTask(id).map { it?.toModel() }
@@ -46,7 +48,12 @@ class RoomTaskRepository(private val dao: TaskDao) : TaskRepository {
     override fun observeEvent(id: String): Flow<CalendarEvent?> = dao.observeEvent(id).map { it?.toModel() }
 
     override suspend fun create(task: Task) = dao.upsertTask(task.toEntity())
+    override suspend fun createList(list: TaskList) = dao.upsertList(com.example.miuix.todo.core.database.TaskListEntity(list.id, list.name, list.color))
+    override suspend fun updateList(list: TaskList) = dao.upsertList(com.example.miuix.todo.core.database.TaskListEntity(list.id, list.name, list.color))
+    override suspend fun deleteList(id: String) { dao.deleteListAndMoveTasks(id) }
     override suspend fun createTag(tag: Tag) = dao.upsertTag(com.example.miuix.todo.core.database.TagEntity(tag.id, tag.name))
+    override suspend fun updateTag(tag: Tag) = dao.upsertTag(com.example.miuix.todo.core.database.TagEntity(tag.id, tag.name))
+    override suspend fun deleteTag(id: String) = dao.deleteTagAndUnassign(id)
     override suspend fun createEvent(event: CalendarEvent) = dao.upsertEvent(event.toEntity())
     override suspend fun updateEvent(event: CalendarEvent) = dao.upsertEvent(event.toEntity())
     override suspend fun deleteEvent(id: String) = dao.deleteEvent(id)

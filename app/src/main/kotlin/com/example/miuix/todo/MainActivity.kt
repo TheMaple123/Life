@@ -9,13 +9,20 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Checklist
@@ -25,11 +32,13 @@ import androidx.compose.material.icons.rounded.Settings as SettingsIcon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import android.content.pm.PackageManager
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -40,6 +49,8 @@ import com.example.miuix.todo.core.domain.ReminderScheduler
 import com.example.miuix.todo.core.domain.AppSettingsRepository
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.miuix.todo.core.navigation.TodoRoute
+import com.example.miuix.todo.core.model.AppSettings
+import com.example.miuix.todo.core.model.Task
 import com.example.miuix.todo.feature.calendar.CalendarScreen
 import com.example.miuix.todo.feature.editor.TaskEditorScreen
 import com.example.miuix.todo.feature.home.HomeScreen
@@ -57,11 +68,15 @@ import top.yukonga.miuix.kmp.basic.NavigationRail
 import top.yukonga.miuix.kmp.basic.NavigationRailItem
 import top.yukonga.miuix.kmp.basic.rememberNavigationRailState
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.rememberNavBackStack
 import top.yukonga.miuix.kmp.nav.transition.NavTransitions
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlinx.coroutines.flow.Flow
 
 class MainActivity : ComponentActivity() {
+    private val container get() = (application as TodoApplication).container
     private var notificationsGranted by mutableStateOf(false)
     private var exactAlarmsGranted by mutableStateOf(false)
     private val notificationPermissionLauncher = registerForActivityResult(
@@ -70,18 +85,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        container.preloadHomeTasks()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
         )
-        refreshPermissionState()
-        val container = (application as TodoApplication).container
         setContent {
-            TodoApp(
-                repository = container.taskRepository,
-                habitRepository = container.habitRepository,
-                reminderScheduler = container.reminderScheduler,
-                settingsRepository = container.settingsRepository,
+            AppContainerHost(
+                container = container,
                 notificationsGranted = notificationsGranted,
                 exactAlarmsGranted = exactAlarmsGranted,
                 onRequestNotifications = {
@@ -101,10 +112,52 @@ class MainActivity : ComponentActivity() {
         refreshPermissionState()
     }
 
+    override fun reportFullyDrawn() {
+        super.reportFullyDrawn()
+        container.restoreRemindersAfterLaunch()
+    }
+
     private fun refreshPermissionState() {
         notificationsGranted = android.os.Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         exactAlarmsGranted = getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+    }
+}
+
+@Composable
+private fun AppContainerHost(
+    container: AppContainer,
+    notificationsGranted: Boolean,
+    exactAlarmsGranted: Boolean,
+    onRequestNotifications: () -> Unit,
+    onOpenExactAlarmSettings: () -> Unit,
+) {
+    val dependencies by produceState<UiDependencies?>(null, container) {
+        value = container.prepareUi()
+    }
+    ReportDrawnWhen { dependencies != null }
+    val ready = dependencies
+    if (ready != null) {
+        TodoApp(
+            repository = ready.taskRepository,
+            homeTasks = ready.homeTasks,
+            habitRepository = ready.habitRepository,
+            reminderScheduler = ready.reminderScheduler,
+            settingsRepository = ready.settingsRepository,
+            notificationsGranted = notificationsGranted,
+            exactAlarmsGranted = exactAlarmsGranted,
+            onRequestNotifications = onRequestNotifications,
+            onOpenExactAlarmSettings = onOpenExactAlarmSettings,
+        )
+    } else {
+        TodoTheme(AppSettings()) {
+            Box(
+                modifier = Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surface),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("正在加载…")
+            }
+        }
     }
 }
 
@@ -113,6 +166,7 @@ private enum class MainDestination { HOME, TASKS, CALENDAR, OTHER, SETTINGS }
 @Composable
 private fun TodoApp(
     repository: TaskRepository,
+    homeTasks: Flow<List<Task>>,
     habitRepository: com.example.miuix.todo.core.domain.HabitRepository,
     reminderScheduler: ReminderScheduler,
     settingsRepository: AppSettingsRepository,
@@ -122,7 +176,7 @@ private fun TodoApp(
     onOpenExactAlarmSettings: () -> Unit,
 ) {
     val backStack = rememberNavBackStack<TodoRoute>(TodoRoute.Main)
-    val settings by settingsRepository.settings.collectAsStateWithLifecycle(com.example.miuix.todo.core.model.AppSettings())
+    val settings by settingsRepository.settings.collectAsStateWithLifecycle()
     TodoTheme(settings) {
         NavDisplay(
             backStack = backStack,
@@ -132,6 +186,7 @@ private fun TodoApp(
             entry<TodoRoute.Main> {
                 MainShell(
                     repository = repository,
+                    homeTasks = homeTasks,
                     reminderScheduler = reminderScheduler,
                     settingsRepository = settingsRepository,
                     notificationsGranted = notificationsGranted,
@@ -169,6 +224,7 @@ private fun TodoApp(
 @Composable
 private fun MainShell(
     repository: TaskRepository,
+    homeTasks: Flow<List<Task>>,
     reminderScheduler: ReminderScheduler,
     settingsRepository: AppSettingsRepository,
     notificationsGranted: Boolean,
@@ -199,6 +255,9 @@ private fun MainShell(
         )
     }
     Scaffold(
+        // The page-level TopAppBar owns the top system inset. The shell only
+        // reserves the bottom navigation area to avoid applying the top inset twice.
+        contentWindowInsets = WindowInsets.systemBars.only(WindowInsetsSides.Bottom),
         bottomBar = {
             if (!showRail) NavigationBar {
                 items.forEachIndexed { index, item ->
@@ -236,6 +295,7 @@ private fun MainShell(
                 when (destination) {
                     MainDestination.HOME -> HomeScreen(
                         repository = repository,
+                        tasks = homeTasks,
                         onOpenTasks = { selected = MainDestination.TASKS },
                         onCreateTask = { onCreateTask(null) },
                         onEditTask = onEditTask,

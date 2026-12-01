@@ -2,6 +2,7 @@ package com.example.miuix.todo.core.database
 
 import androidx.room.Dao
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
@@ -26,7 +27,7 @@ interface TaskDao {
     fun observeEvent(id: String): Flow<CalendarEventEntity?>
 
     @Upsert suspend fun upsertTask(task: TaskEntity)
-    @Upsert suspend fun upsertLists(lists: List<TaskListEntity>)
+    @Upsert suspend fun upsertList(list: TaskListEntity)
     @Upsert suspend fun upsertTag(tag: TagEntity)
     @Upsert suspend fun upsertEvents(events: List<CalendarEventEntity>)
     @Upsert suspend fun upsertEvent(event: CalendarEventEntity)
@@ -43,9 +44,44 @@ interface TaskDao {
     @Query("DELETE FROM calendar_events WHERE id = :id")
     suspend fun deleteEvent(id: String)
 
-    @Query("SELECT COUNT(*) FROM task_lists")
-    suspend fun listCount(): Int
+    @Query("SELECT id FROM task_lists WHERE id != :excludedId ORDER BY name LIMIT 1")
+    suspend fun findReplacementListId(excludedId: String): String?
 
-    @Query("SELECT COUNT(*) FROM tags")
-    suspend fun tagCount(): Int
+    @Query("UPDATE tasks SET listId = :replacementId WHERE listId = :deletedId")
+    suspend fun moveTasksToList(deletedId: String, replacementId: String)
+
+    @Query("DELETE FROM task_lists WHERE id = :id")
+    suspend fun deleteListRow(id: String)
+
+    @Query("SELECT * FROM tasks")
+    suspend fun getTasks(): List<TaskEntity>
+
+    @Query("SELECT id, title, reminderEpochMillis FROM tasks WHERE status = 'ACTIVE' AND reminderEpochMillis > :now")
+    suspend fun getUpcomingReminders(now: Long): List<ScheduledTaskReminder>
+
+    @Query("DELETE FROM tags WHERE id = :id")
+    suspend fun deleteTagRow(id: String)
+
+    @Transaction
+    suspend fun deleteListAndMoveTasks(id: String): Boolean {
+        val replacementId = findReplacementListId(id) ?: return false
+        moveTasksToList(deletedId = id, replacementId = replacementId)
+        deleteListRow(id)
+        return true
+    }
+
+    @Transaction
+    suspend fun deleteTagAndUnassign(id: String) {
+        getTasks().forEach { task ->
+            val updatedTagIds = task.tagIds
+                .split(',')
+                .filter(String::isNotBlank)
+                .filterNot { it == id }
+                .joinToString(",")
+            if (updatedTagIds != task.tagIds) upsertTask(task.copy(tagIds = updatedTagIds))
+        }
+        deleteTagRow(id)
+    }
 }
+
+data class ScheduledTaskReminder(val id: String, val title: String, val reminderEpochMillis: Long)

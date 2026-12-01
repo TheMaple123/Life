@@ -6,32 +6,65 @@ import android.content.Context
 import android.content.Intent
 import com.example.miuix.todo.core.domain.ReminderScheduler
 import com.example.miuix.todo.core.domain.ReminderSpec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 class AndroidReminderScheduler(context: Context) : ReminderScheduler {
     private val appContext = context.applicationContext
     private val alarmManager = appContext.getSystemService(AlarmManager::class.java)
-    private val preferences = appContext.getSharedPreferences("reminders", Context.MODE_PRIVATE)
+    private val preferences by lazy { appContext.getSharedPreferences("reminders", Context.MODE_PRIVATE) }
+    private val alarmMutex = Mutex()
 
-    override suspend fun schedule(spec: ReminderSpec) {
-        if (spec.triggerAtMillis <= System.currentTimeMillis()) return
+    override suspend fun schedule(spec: ReminderSpec) = withContext(Dispatchers.IO) {
+        alarmMutex.withLock {
+            if (spec.triggerAtMillis > System.currentTimeMillis()) {
+                setAlarm(spec)
+                storeIds(currentIds() + spec.taskId)
+            }
+        }
+    }
+
+    private fun setAlarm(spec: ReminderSpec) {
         val operation = requireNotNull(pendingIntent(spec.taskId, spec.title, PendingIntent.FLAG_UPDATE_CURRENT))
         if (alarmManager.canScheduleExactAlarms()) {
             alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, spec.triggerAtMillis, operation)
         } else {
             alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, spec.triggerAtMillis, operation)
         }
-        preferences.edit().putStringSet(KEY_TASK_IDS, currentIds() + spec.taskId).apply()
     }
 
-    override suspend fun cancel(taskId: String) {
+    override suspend fun cancel(taskId: String) = withContext(Dispatchers.IO) {
+        alarmMutex.withLock {
+            cancelAlarm(taskId)
+            storeIds(currentIds() - taskId)
+        }
+    }
+
+    override suspend fun rescheduleAll(loadReminders: suspend () -> List<ReminderSpec>) = withContext(Dispatchers.IO) {
+        alarmMutex.withLock {
+            // Read inside the lock so a concurrent edit cannot apply an alarm before an older snapshot.
+            val reminders = loadReminders()
+            val now = System.currentTimeMillis()
+            val scheduledIds = buildSet {
+                reminders.filter { it.triggerAtMillis > now }.forEach { spec ->
+                    setAlarm(spec)
+                    add(spec.taskId)
+                }
+            }
+            val previousIds = currentIds()
+            (previousIds - scheduledIds).forEach(::cancelAlarm)
+            if (previousIds != scheduledIds) storeIds(scheduledIds)
+        }
+    }
+
+    private fun cancelAlarm(taskId: String) {
         pendingIntent(taskId, "", PendingIntent.FLAG_NO_CREATE)?.let(alarmManager::cancel)
-        preferences.edit().putStringSet(KEY_TASK_IDS, currentIds() - taskId).apply()
     }
 
-    override suspend fun rescheduleAll(reminders: List<ReminderSpec>) {
-        currentIds().forEach { id -> pendingIntent(id, "", PendingIntent.FLAG_NO_CREATE)?.let(alarmManager::cancel) }
-        preferences.edit().putStringSet(KEY_TASK_IDS, emptySet()).apply()
-        reminders.asSequence().filter { it.triggerAtMillis > System.currentTimeMillis() }.forEach { schedule(it) }
+    private fun storeIds(ids: Set<String>) {
+        preferences.edit().putStringSet(KEY_TASK_IDS, ids).apply()
     }
 
     private fun currentIds(): Set<String> = preferences.getStringSet(KEY_TASK_IDS, emptySet()).orEmpty()

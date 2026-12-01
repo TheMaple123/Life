@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.miuix.todo.core.designsystem.SectionTitle
 import com.example.miuix.todo.core.designsystem.TaskRow
+import com.example.miuix.todo.core.designsystem.TodoTopAppBar
 import com.example.miuix.todo.core.domain.TaskRepository
 import com.example.miuix.todo.core.model.TaskQuery
 import com.example.miuix.todo.core.model.TaskStatus
@@ -34,7 +36,6 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.material.icons.Icons
@@ -42,6 +43,8 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+
+private val WeekdayLabels = listOf("一", "二", "三", "四", "五", "六", "日")
 
 @Composable
 fun CalendarScreen(repository: TaskRepository, onEditTask: (String) -> Unit, onEditEvent: (String) -> Unit = {}) {
@@ -51,10 +54,17 @@ fun CalendarScreen(repository: TaskRepository, onEditTask: (String) -> Unit, onE
     val monthTasks by repository.observeTasks(TaskQuery(includeCompleted = true)).collectAsStateWithLifecycle(emptyList())
     val monthEvents by repository.observeEvents(month.atDay(1)).collectAsStateWithLifecycle(emptyList())
     val days = remember(month) { month.atDay(1).let { first -> List(42) { first.minusDays(first.dayOfWeek.value.toLong() - 1).plusDays(it.toLong()) } } }
+    val weeks = remember(days) { days.chunked(7) }
+    val taskDates = remember(monthTasks) { monthTasks.asSequence().mapNotNull { it.dueDate }.toSet() }
+    val eventDates = remember(monthEvents) { monthEvents.asSequence().map { it.date }.toSet() }
+    val selectedEvents = remember(monthEvents, selectedDate) { monthEvents.filter { it.date == selectedDate } }
     val scrollBehavior = MiuixScrollBehavior()
 
-    Scaffold(topBar = { TopAppBar(title = "日历", scrollBehavior = scrollBehavior) }) { padding ->
-        LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection).padding(padding).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = { TodoTopAppBar(title = "日历", scrollBehavior = scrollBehavior) },
+    ) { padding ->
+        LazyColumn(contentPadding = PaddingValues(bottom = 0.dp), modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection).padding(padding).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
@@ -73,16 +83,16 @@ fun CalendarScreen(repository: TaskRepository, onEditTask: (String) -> Unit, onE
                         }) { Icon(Icons.Rounded.ChevronRight, "下个月") }
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        listOf("一", "二", "三", "四", "五", "六", "日").forEach { Text(it, modifier = Modifier.weight(1f).padding(vertical = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
+                        WeekdayLabels.forEach { Text(it, modifier = Modifier.weight(1f).padding(vertical = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
                     }
                     Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
-                        days.chunked(7).forEach { week ->
+                        weeks.forEach { week ->
                             Row(modifier = Modifier.fillMaxWidth()) {
                                 week.forEach { day ->
                                     val selected = day == selectedDate
                                     val inMonth = day.year == month.year && day.month == month.month
-                                    val hasTask = monthTasks.any { it.dueDate == day }
-                                    val hasEvent = monthEvents.any { it.date == day }
+                                    val hasTask = day in taskDates
+                                    val hasEvent = day in eventDates
                                     Box(modifier = Modifier.weight(1f).aspectRatio(1f).padding(3.dp).clip(CircleShape).background(if (selected) MiuixTheme.colorScheme.primary else Color.Transparent).clickable { selectedDate = day }, contentAlignment = Alignment.Center) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                             Text(day.dayOfMonth.toString(), color = if (selected) MiuixTheme.colorScheme.onPrimary else if (inMonth) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary)
@@ -99,12 +109,12 @@ fun CalendarScreen(repository: TaskRepository, onEditTask: (String) -> Unit, onE
             }
             item { SectionTitle("${selectedDate.monthValue}月${selectedDate.dayOfMonth}日") }
             items(tasks, key = { it.id }) { task -> TaskRow(task.title, task.status == TaskStatus.COMPLETED, task.priority, task.dueDate?.toString(), onToggle = { }, onClick = { onEditTask(task.id) }) }
-            items(monthEvents.filter { it.date == selectedDate }, key = { it.id }) { event ->
+            items(selectedEvents, key = { it.id }) { event ->
                 Card(modifier = Modifier.fillMaxWidth().clickable { onEditEvent(event.id) }) {
                     Text(event.title, modifier = Modifier.padding(16.dp))
                 }
             }
-            if (tasks.isEmpty() && monthEvents.none { it.date == selectedDate }) item { Text("当天没有安排", modifier = Modifier.padding(24.dp)) }
+            if (tasks.isEmpty() && selectedEvents.isEmpty()) item { Text("当天没有安排", modifier = Modifier.padding(24.dp)) }
         }
     }
 }

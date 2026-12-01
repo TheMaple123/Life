@@ -1,5 +1,7 @@
 package com.example.miuix.todo.feature.other
 
+import com.example.miuix.todo.core.designsystem.TodoTopAppBar
+
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
@@ -9,7 +11,6 @@ import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 
@@ -19,7 +20,7 @@ fun OtherScreen(
     onOpenHabits: () -> Unit,
 ) {
     val scrollBehavior = MiuixScrollBehavior()
-    Scaffold(topBar = { TopAppBar(title = "其他", scrollBehavior = scrollBehavior) }) { padding ->
+    Scaffold(topBar = { TodoTopAppBar(title = "其他", scrollBehavior = scrollBehavior) }) { padding ->
         LazyColumn(contentPadding = padding, modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)) {
             item {
                 SmallTitle("效率工具")
