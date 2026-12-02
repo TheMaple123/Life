@@ -3,6 +3,7 @@ package com.example.miuix.todo.core.data
 import com.example.miuix.todo.core.domain.OccurrenceCalculator
 import com.example.miuix.todo.core.domain.TaskRepository
 import com.example.miuix.todo.core.model.CalendarEvent
+import com.example.miuix.todo.core.model.INBOX_LIST_ID
 import com.example.miuix.todo.core.model.Task
 import com.example.miuix.todo.core.model.TaskList
 import com.example.miuix.todo.core.model.TaskQuery
@@ -16,7 +17,7 @@ import java.time.LocalDate
 
 class InMemoryTaskRepository : TaskRepository {
     private val lists = MutableStateFlow(
-        listOf(TaskList(id = "inbox", name = "收件箱"), TaskList(id = "personal", name = "个人"))
+        listOf(TaskList(id = INBOX_LIST_ID, name = "收集箱"), TaskList(id = "personal", name = "个人"))
     )
     private val tasks = MutableStateFlow(
         listOf(
@@ -61,7 +62,9 @@ class InMemoryTaskRepository : TaskRepository {
     override suspend fun createList(list: TaskList) { lists.update { values -> values.filterNot { it.id == list.id } + list } }
     override suspend fun updateList(list: TaskList) { createList(list) }
     override suspend fun deleteList(id: String) {
-        val replacementId = lists.value.firstOrNull { it.id != id }?.id ?: return
+        if (id == INBOX_LIST_ID) return
+        val replacementId = lists.value.firstOrNull { it.id == INBOX_LIST_ID }?.id
+            ?: lists.value.firstOrNull { it.id != id }?.id ?: return
         tasks.update { values -> values.map { if (it.listId == id) it.copy(listId = replacementId) else it } }
         lists.update { values -> values.filterNot { it.id == id } }
     }

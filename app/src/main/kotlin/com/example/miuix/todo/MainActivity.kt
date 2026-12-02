@@ -194,15 +194,19 @@ private fun TodoApp(
                     onRequestNotifications = onRequestNotifications,
                     onOpenExactAlarmSettings = onOpenExactAlarmSettings,
                     onOpenAbout = { backStack.add(TodoRoute.About) },
-                    onCreateTask = { epochDay -> backStack.add(TodoRoute.EditTask(epochDay = epochDay)) },
+                    onCreateTask = { backStack.add(it) },
                     onEditTask = { id -> backStack.add(TodoRoute.EditTask(id = id)) },
                     onOpenStats = { backStack.add(TodoRoute.Stats) },
                     onOpenHabits = { backStack.add(TodoRoute.Habits) },
                     onEditEvent = { id -> backStack.add(TodoRoute.EditEvent(id = id)) },
+                    onCreateEvent = { epochDay -> backStack.add(TodoRoute.EditEvent(epochDay = epochDay)) },
                 )
             }
             entry<TodoRoute.EditTask>(transition = NavTransitions.Modal) { route ->
-                TaskEditorScreen(repository, reminderScheduler, route.id, route.epochDay, onDone = { backStack.removeLastOrNull() })
+                TaskEditorScreen(
+                    repository, reminderScheduler, route.id, route.epochDay, route.listId, route.tagId,
+                    onDone = { backStack.removeLastOrNull() },
+                )
             }
             entry<TodoRoute.EditEvent>(transition = NavTransitions.Modal) { route ->
                 EventEditorScreen(repository, route.id, route.epochDay, onDone = { backStack.removeLastOrNull() })
@@ -232,11 +236,12 @@ private fun MainShell(
     onRequestNotifications: () -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
     onOpenAbout: () -> Unit,
-    onCreateTask: (Long?) -> Unit,
+    onCreateTask: (TodoRoute.EditTask) -> Unit,
     onEditTask: (String) -> Unit,
     onOpenStats: () -> Unit,
     onOpenHabits: () -> Unit,
     onEditEvent: (String) -> Unit,
+    onCreateEvent: (Long) -> Unit,
 ) {
     var selected by rememberSaveable { mutableStateOf(MainDestination.HOME) }
     val windowInfo = LocalWindowInfo.current
@@ -297,12 +302,23 @@ private fun MainShell(
                         repository = repository,
                         tasks = homeTasks,
                         onOpenTasks = { selected = MainDestination.TASKS },
-                        onCreateTask = { onCreateTask(null) },
+                        onCreateTask = { onCreateTask(TodoRoute.EditTask()) },
                         onEditTask = onEditTask,
                         reminderScheduler = reminderScheduler,
                     )
-                    MainDestination.TASKS -> TasksScreen(repository, onCreateTask = { onCreateTask(null) }, onEditTask = onEditTask, reminderScheduler = reminderScheduler)
-                    MainDestination.CALENDAR -> CalendarScreen(repository, onEditTask = onEditTask, onEditEvent = onEditEvent)
+                    MainDestination.TASKS -> TasksScreen(
+                        repository = repository,
+                        onCreateTask = onCreateTask,
+                        onEditTask = onEditTask,
+                        onOpenSettings = { selected = MainDestination.SETTINGS },
+                        reminderScheduler = reminderScheduler,
+                    )
+                    MainDestination.CALENDAR -> CalendarScreen(
+                        repository,
+                        onEditTask = onEditTask,
+                        onEditEvent = onEditEvent,
+                        onCreateEvent = onCreateEvent,
+                    )
                     MainDestination.OTHER -> OtherScreen(onOpenStats = onOpenStats, onOpenHabits = onOpenHabits)
                     MainDestination.SETTINGS -> SettingsScreen(
                         repository = settingsRepository,

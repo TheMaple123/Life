@@ -1,120 +1,251 @@
 package com.example.miuix.todo.feature.calendar
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.miuix.todo.core.designsystem.SectionTitle
-import com.example.miuix.todo.core.designsystem.TaskRow
-import com.example.miuix.todo.core.designsystem.TodoTopAppBar
 import com.example.miuix.todo.core.domain.TaskRepository
 import com.example.miuix.todo.core.model.TaskQuery
 import com.example.miuix.todo.core.model.TaskStatus
+import java.time.LocalDate
+import kotlin.math.abs
+import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.ListPopupColumn
+import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-
-private val WeekdayLabels = listOf("一", "二", "三", "四", "五", "六", "日")
 
 @Composable
-fun CalendarScreen(repository: TaskRepository, onEditTask: (String) -> Unit, onEditEvent: (String) -> Unit = {}) {
-    var month by remember { mutableStateOf(java.time.YearMonth.now()) }
-    var selectedDate by remember { mutableStateOf(java.time.LocalDate.now()) }
-    val tasks by repository.observeTasks(TaskQuery(date = selectedDate, includeCompleted = true)).collectAsStateWithLifecycle(emptyList())
-    val monthTasks by repository.observeTasks(TaskQuery(includeCompleted = true)).collectAsStateWithLifecycle(emptyList())
-    val monthEvents by repository.observeEvents(month.atDay(1)).collectAsStateWithLifecycle(emptyList())
-    val days = remember(month) { month.atDay(1).let { first -> List(42) { first.minusDays(first.dayOfWeek.value.toLong() - 1).plusDays(it.toLong()) } } }
-    val weeks = remember(days) { days.chunked(7) }
-    val taskDates = remember(monthTasks) { monthTasks.asSequence().mapNotNull { it.dueDate }.toSet() }
-    val eventDates = remember(monthEvents) { monthEvents.asSequence().map { it.date }.toSet() }
-    val selectedEvents = remember(monthEvents, selectedDate) { monthEvents.filter { it.date == selectedDate } }
-    val scrollBehavior = MiuixScrollBehavior()
+fun CalendarScreen(
+    repository: TaskRepository,
+    onEditTask: (String) -> Unit,
+    onEditEvent: (String) -> Unit,
+    onCreateEvent: (Long) -> Unit,
+) {
+    val today = LocalDate.now()
+    var dateAnchor by rememberSaveable { mutableLongStateOf(today.toEpochDay()) }
+    var expanded by rememberSaveable { mutableStateOf(true) }
+    val anchor = LocalDate.ofEpochDay(dateAnchor)
+    val pager = key(expanded) {
+        rememberPagerState(initialPage = calendarPage(anchor, expanded), pageCount = { calendarPageCount(expanded) })
+    }
+    val selected = dateOnPage(pager.settledPage, expanded, anchor)
+    val titleDate = dateOnPage(pager.currentPage, expanded, anchor)
+    val scope = rememberCoroutineScope()
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = { TodoTopAppBar(title = "日历", scrollBehavior = scrollBehavior) },
-    ) { padding ->
-        LazyColumn(contentPadding = PaddingValues(bottom = 0.dp), modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection).padding(padding).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-                        IconButton(onClick = {
-                            month = month.minusMonths(1)
-                            selectedDate = month.atDay(1)
-                        }) { Icon(Icons.Rounded.ChevronLeft, "上个月") }
-                        Text("${month.year}年${month.monthValue}月", modifier = Modifier.weight(1f), color = MiuixTheme.colorScheme.onSurface)
-                        TextButton(text = "今天", onClick = {
-                            month = java.time.YearMonth.now()
-                            selectedDate = java.time.LocalDate.now()
-                        })
-                        IconButton(onClick = {
-                            month = month.plusMonths(1)
-                            selectedDate = month.atDay(1)
-                        }) { Icon(Icons.Rounded.ChevronRight, "下个月") }
+    val tasksFlow = remember(repository) { repository.observeTasks(TaskQuery(includeCompleted = true)) }
+    val tasks by tasksFlow.collectAsStateWithLifecycle(emptyList())
+    val taskIndex = remember(tasks) { CalendarTasks(tasks) }
+
+    // The selected period and its neighbors share the same event queries while paging.
+    val eventsFlow = remember(repository, pager.settledPage, expanded) {
+        observeCalendarEvents(repository, pager.settledPage, expanded)
+    }
+    val events by eventsFlow.collectAsStateWithLifecycle(emptyList())
+    val eventsByDate = remember(events) { events.groupBy { it.date } }
+    val dayEvents = eventsByDate[selected].orEmpty()
+    val dayTasks = remember(taskIndex, selected) { taskIndex.on(selected) }
+    val lunar = remember(selected) { lunarDates(listOf(selected)).getValue(selected) }
+    val colors = MiuixTheme.colorScheme
+
+    fun toggleView() {
+        dateAnchor = selected.toEpochDay()
+        expanded = !expanded
+    }
+
+    fun goToToday() {
+        dateAnchor = today.toEpochDay()
+        scope.launch { pager.scrollToPage(calendarPage(today, expanded)) }
+    }
+
+    fun stepPage(offset: Int) {
+        val target = (pager.settledPage + offset).coerceIn(0, pager.pageCount - 1)
+        if (abs(target - pager.currentPage) <= 1) scope.launch { pager.animateScrollToPage(target) }
+    }
+
+    Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0)) { padding ->
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize().padding(padding).background(colors.background),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            val minRowHeight = 50.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val rowHeight = ((maxHeight - 210.dp) / 6).coerceAtMost(70.dp).coerceAtLeast(minRowHeight)
+            LazyColumn(
+                modifier = Modifier.widthIn(max = 680.dp).fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                item(key = "calendar") {
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+                            .background(colors.surface)
+                            .statusBarsPadding(),
+                    ) {
+                        CalendarHeader(
+                            date = titleDate,
+                            showYear = titleDate.year != today.year,
+                            expanded = expanded,
+                            onCreateEvent = { onCreateEvent(selected.toEpochDay()) },
+                            onToday = ::goToToday,
+                            onPrevious = { stepPage(-1) },
+                            onNext = { stepPage(1) },
+                            onToggle = ::toggleView,
+                        )
+                        CalendarWeekdays()
+                        Column(Modifier.animateContentSize()) {
+                            CalendarPager(
+                                pager = pager,
+                                expanded = expanded,
+                                today = today,
+                                anchor = anchor,
+                                rowHeight = rowHeight,
+                                tasks = taskIndex,
+                                eventDates = eventsByDate.keys,
+                                onSelect = { dateAnchor = it.toEpochDay() },
+                            )
+                            CalendarHandle(expanded = expanded, onToggle = ::toggleView)
+                        }
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        WeekdayLabels.forEach { Text(it, modifier = Modifier.weight(1f).padding(vertical = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
+                }
+                items(dayEvents, key = { "event-${it.id}" }) { event ->
+                    AgendaCard(event.title, selected.displayDate(), Color(event.color)) { onEditEvent(event.id) }
+                }
+                items(dayTasks, key = { "task-${it.id}" }) { task ->
+                    val status = if (task.status == TaskStatus.COMPLETED) "已完成" else "待办"
+                    AgendaCard(task.title, "${selected.displayDate()} · $status", colors.primary) { onEditTask(task.id) }
+                }
+                if (dayEvents.isEmpty() && dayTasks.isEmpty()) {
+                    item(key = "empty") {
+                        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                            AgendaText("当天没有安排", selected.displayDate())
+                        }
                     }
-                    Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
-                        weeks.forEach { week ->
-                            Row(modifier = Modifier.fillMaxWidth()) {
-                                week.forEach { day ->
-                                    val selected = day == selectedDate
-                                    val inMonth = day.year == month.year && day.month == month.month
-                                    val hasTask = day in taskDates
-                                    val hasEvent = day in eventDates
-                                    Box(modifier = Modifier.weight(1f).aspectRatio(1f).padding(3.dp).clip(CircleShape).background(if (selected) MiuixTheme.colorScheme.primary else Color.Transparent).clickable { selectedDate = day }, contentAlignment = Alignment.Center) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text(day.dayOfMonth.toString(), color = if (selected) MiuixTheme.colorScheme.onPrimary else if (inMonth) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                                            if (hasTask || hasEvent) {
-                                                Box(modifier = Modifier.clip(CircleShape).background(if (selected) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.primary).padding(2.dp))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                }
+                item(key = "lunar") {
+                    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                            Text(lunar.fullDate, color = colors.primary, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+                            Text(lunar.yearLabel, color = colors.onSurfaceVariantSummary, fontSize = 14.sp)
                         }
                     }
                 }
             }
-            item { SectionTitle("${selectedDate.monthValue}月${selectedDate.dayOfMonth}日") }
-            items(tasks, key = { it.id }) { task -> TaskRow(task.title, task.status == TaskStatus.COMPLETED, task.priority, task.dueDate?.toString(), onToggle = { }, onClick = { onEditTask(task.id) }) }
-            items(selectedEvents, key = { it.id }) { event ->
-                Card(modifier = Modifier.fillMaxWidth().clickable { onEditEvent(event.id) }) {
-                    Text(event.title, modifier = Modifier.padding(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun CalendarHeader(
+    date: LocalDate,
+    showYear: Boolean,
+    expanded: Boolean,
+    onCreateEvent: () -> Unit,
+    onToday: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onToggle: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val colors = MiuixTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 22.dp, end = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).semantics { heading() }) {
+            if (showYear) {
+                Text("${date.year}年", color = colors.onSurfaceVariantSummary, fontSize = 13.sp)
+            }
+            Text(
+                "${date.monthValue}月",
+                color = colors.onSurface,
+                fontSize = 34.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        IconButton(onClick = onCreateEvent, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Rounded.Add, "新建事件", tint = colors.onSurface, modifier = Modifier.size(28.dp))
+        }
+        Box {
+            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Rounded.MoreVert, "更多日历操作", tint = colors.onSurface)
+            }
+            OverlayListPopup(
+                show = menuOpen,
+                alignment = PopupPositionProvider.Align.End,
+                onDismissRequest = { menuOpen = false },
+            ) {
+                ListPopupColumn {
+                    BasicComponent(title = "回到今天", onClick = { menuOpen = false; onToday() })
+                    BasicComponent(title = if (expanded) "上个月" else "上一周", onClick = { menuOpen = false; onPrevious() })
+                    BasicComponent(title = if (expanded) "下个月" else "下一周", onClick = { menuOpen = false; onNext() })
+                    BasicComponent(title = if (expanded) "切换到周视图" else "切换到月视图", onClick = { menuOpen = false; onToggle() })
                 }
             }
-            if (tasks.isEmpty() && selectedEvents.isEmpty()) item { Text("当天没有安排", modifier = Modifier.padding(24.dp)) }
         }
+    }
+}
+
+@Composable
+private fun AgendaCard(title: String, subtitle: String, dotColor: Color, onClick: () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), onClick = onClick) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 13.dp)) {
+            Box(Modifier.padding(top = 8.dp, end = 10.dp).size(6.dp).background(dotColor, CircleShape))
+            AgendaText(title, subtitle, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun AgendaText(title: String, subtitle: String, modifier: Modifier = Modifier.padding(16.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Text(subtitle, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 13.sp)
     }
 }

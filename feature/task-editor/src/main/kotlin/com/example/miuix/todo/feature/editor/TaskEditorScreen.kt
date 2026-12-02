@@ -12,27 +12,34 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.miuix.todo.core.domain.ReminderScheduler
 import com.example.miuix.todo.core.domain.ReminderSpec
 import com.example.miuix.todo.core.domain.TaskRepository
+import com.example.miuix.todo.core.model.INBOX_LIST_ID
 import com.example.miuix.todo.core.model.Task
 import com.example.miuix.todo.core.model.TaskList
 import com.example.miuix.todo.core.model.TaskPriority
 import com.example.miuix.todo.core.model.TaskQuery
+import com.example.miuix.todo.core.model.TaskStatus
 import com.example.miuix.todo.core.designsystem.BackNavigationButton
+import com.example.miuix.todo.core.designsystem.TaskRow
 import com.example.miuix.todo.core.designsystem.TodoTopAppBar
 import java.time.LocalDate
-import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -40,8 +47,12 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
-import top.yukonga.miuix.kmp.preference.CheckboxPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+
+private val RepeatRules = listOf(null, "DAILY", "WEEKLY")
 
 @Composable
 fun TaskEditorScreen(
@@ -49,15 +60,19 @@ fun TaskEditorScreen(
     reminderScheduler: ReminderScheduler,
     taskId: String?,
     initialEpochDay: Long?,
+    initialListId: String? = null,
+    initialTagId: String? = null,
     onDone: () -> Unit,
 ) {
-    val existing by (taskId?.let(repository::observeTask) ?: kotlinx.coroutines.flow.flowOf(null))
-        .collectAsStateWithLifecycle(initialValue = null)
-    val tags by repository.observeTags().collectAsStateWithLifecycle(emptyList())
-    val lists by repository.observeLists().collectAsStateWithLifecycle(emptyList())
-    val childTaskFlow = remember(taskId) {
+    val taskFlow = remember(repository, taskId) { taskId?.let(repository::observeTask) ?: flowOf(null) }
+    val existing by taskFlow.collectAsStateWithLifecycle(initialValue = null)
+    val tagsFlow = remember(repository) { repository.observeTags() }
+    val listsFlow = remember(repository) { repository.observeLists() }
+    val tags by tagsFlow.collectAsStateWithLifecycle(emptyList())
+    val lists by listsFlow.collectAsStateWithLifecycle(emptyList())
+    val childTaskFlow = remember(repository, taskId) {
         taskId?.let { repository.observeTasks(TaskQuery(parentId = it, includeCompleted = true)) }
-            ?: kotlinx.coroutines.flow.flowOf(emptyList())
+            ?: flowOf(emptyList())
     }
     val childTasks by childTaskFlow.collectAsStateWithLifecycle(emptyList())
     var title by rememberSaveable(taskId) { mutableStateOf("") }
@@ -65,14 +80,21 @@ fun TaskEditorScreen(
     var dueEpochDay by rememberSaveable(taskId) { mutableStateOf(initialEpochDay) }
     var priorityIndex by rememberSaveable(taskId) { mutableStateOf(0) }
     var repeatIndex by rememberSaveable(taskId) { mutableStateOf(0) }
-    var reminderEnabled by rememberSaveable(taskId) { mutableStateOf(false) }
-    var dueTimeText by rememberSaveable(taskId) { mutableStateOf("") }
-    var reminderTimeText by rememberSaveable(taskId) { mutableStateOf("09:00") }
+    var dueSecondOfDay by rememberSaveable(taskId) { mutableStateOf<Int?>(null) }
+    var reminderSecondOfDay by rememberSaveable(taskId) { mutableStateOf<Int?>(null) }
+    val selectedDate = dueEpochDay?.let(LocalDate::ofEpochDay)
+    val selectedTime = dueSecondOfDay?.let { LocalTime.ofSecondOfDay(it.toLong()) }
+    val selectedReminderTime = reminderSecondOfDay?.let { LocalTime.ofSecondOfDay(it.toLong()) }
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
     var initialized by rememberSaveable(taskId) { mutableStateOf(false) }
-    var selectedTagIds by remember(taskId) { mutableStateOf(emptySet<String>()) }
-    var selectedListId by rememberSaveable(taskId) { mutableStateOf("inbox") }
+    var selectedTagIds by rememberSaveable(
+        taskId, initialTagId, stateSaver = listSaver(save = { it.toList() }, restore = { it.toSet() }),
+    ) {
+        mutableStateOf(setOfNotNull(initialTagId))
+    }
+    var selectedListId by rememberSaveable(taskId, initialListId) { mutableStateOf(initialListId ?: INBOX_LIST_ID) }
     var subtaskDraft by rememberSaveable(taskId) { mutableStateOf("") }
+    var scheduleExpanded by rememberSaveable(taskId) { mutableStateOf(false) }
     val newSubtaskTitles = remember(taskId) { mutableStateListOf<String>() }
     val scope = rememberCoroutineScope()
 
@@ -83,10 +105,9 @@ fun TaskEditorScreen(
         note = task.note
         dueEpochDay = task.dueDate?.toEpochDay()
         priorityIndex = task.priority.ordinal
-        repeatIndex = listOf(null, "DAILY", "WEEKLY").indexOf(task.repeatRule).coerceAtLeast(0)
-        reminderEnabled = task.reminderAt != null
-        dueTimeText = task.dueTime?.toLocalTime()?.toString()?.take(5).orEmpty()
-        reminderTimeText = task.reminderAt?.toLocalTime()?.toString()?.take(5) ?: "09:00"
+        repeatIndex = RepeatRules.indexOf(task.repeatRule).coerceAtLeast(0)
+        dueSecondOfDay = task.dueTime?.toLocalTime()?.toSecondOfDay()
+        reminderSecondOfDay = task.reminderAt?.toLocalTime()?.toSecondOfDay()
         selectedTagIds = task.tagIds
         selectedListId = task.listId
         initialized = true
@@ -108,24 +129,45 @@ fun TaskEditorScreen(
                 TextField(value = note, onValueChange = { note = it }, label = "备注", modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
             }
             item {
-                SmallTitle("日期")
-                Card(modifier = Modifier.padding(horizontal = 12.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-                        TextButton(text = "今天", onClick = { dueEpochDay = LocalDate.now().toEpochDay() }, modifier = Modifier.weight(1f))
-                        TextButton(text = "明天", onClick = { dueEpochDay = LocalDate.now().plusDays(1).toEpochDay() }, modifier = Modifier.weight(1f))
-                        TextButton(text = "无日期", onClick = { dueEpochDay = null; reminderEnabled = false }, modifier = Modifier.weight(1f))
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                    Card {
+                        BasicComponent(
+                            title = "日期",
+                            summary = buildString {
+                                append(selectedDate?.let { "${it.year}年${it.monthValue}月${it.dayOfMonth}日" } ?: "未设置日期")
+                                selectedTime?.let { append(" · ${it.toString().take(5)}") }
+                                selectedReminderTime?.let { append(" · 提醒 ${it.toString().take(5)}") }
+                            },
+                            endActions = {
+                                Icon(
+                                    MiuixIcons.ChevronForward,
+                                    contentDescription = if (scheduleExpanded) "收起日期选项" else "展开日期选项",
+                                    modifier = Modifier.rotate(if (scheduleExpanded) 90f else 0f),
+                                    tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                )
+                            },
+                            onClick = { scheduleExpanded = !scheduleExpanded },
+                        )
                     }
-                    Text(
-                        text = dueEpochDay?.let { "截止日期：${LocalDate.ofEpochDay(it)}" } ?: "尚未设置截止日期",
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    )
-                    TextField(
-                        value = dueTimeText,
-                        onValueChange = { dueTimeText = it },
-                        label = "时间（HH:mm，可选）",
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                    )
+                    if (scheduleExpanded) {
+                        TaskSchedulePicker(
+                            date = selectedDate,
+                            time = selectedTime,
+                            reminderTime = selectedReminderTime,
+                            repeatIndex = repeatIndex,
+                            onDateChange = { date ->
+                                dueEpochDay = date?.toEpochDay()
+                                if (date == null) {
+                                    dueSecondOfDay = null
+                                    reminderSecondOfDay = null
+                                }
+                            },
+                            onTimeChange = { dueSecondOfDay = it?.toSecondOfDay() },
+                            onReminderTimeChange = { reminderSecondOfDay = it?.toSecondOfDay() },
+                            onRepeatChange = { repeatIndex = it },
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
                 }
             }
             item {
@@ -143,83 +185,84 @@ fun TaskEditorScreen(
                         selectedIndex = priorityIndex,
                         onSelectedIndexChange = { priorityIndex = it },
                     )
+                    val keepMultipleTags = selectedTagIds.size > 1
+                    val tagOptions = buildList {
+                        if (keepMultipleTags) add("保留现有的 ${selectedTagIds.size} 个标签")
+                        add("无标签")
+                        addAll(tags.map { "#${it.name}" })
+                    }
+                    val selectedTagIndex = when {
+                        keepMultipleTags -> 0
+                        selectedTagIds.isEmpty() -> 0
+                        else -> tags.indexOfFirst { it.id in selectedTagIds }.let { if (it < 0) 0 else it + 1 }
+                    }
                     OverlayDropdownPreference(
-                        title = "重复",
-                        items = listOf("不重复", "每天", "每周"),
-                        selectedIndex = repeatIndex,
-                        onSelectedIndexChange = { repeatIndex = it },
+                        title = "标签",
+                        items = tagOptions,
+                        selectedIndex = selectedTagIndex,
+                        onSelectedIndexChange = { index ->
+                            when {
+                                keepMultipleTags && index == 0 -> Unit
+                                index == if (keepMultipleTags) 1 else 0 -> selectedTagIds = emptySet()
+                                else -> tags.getOrNull(index - if (keepMultipleTags) 2 else 1)?.let { tag -> selectedTagIds = setOf(tag.id) }
+                            }
+                        },
                     )
-                    SwitchPreference(
-                        title = "到期日提醒",
-                        summary = if (dueEpochDay == null) "请先设置截止日期" else "在指定时间发送通知",
-                        checked = reminderEnabled,
-                        enabled = dueEpochDay != null,
-                        onCheckedChange = { reminderEnabled = it },
-                    )
-                    if (reminderEnabled && dueEpochDay != null) {
-                        TextField(
-                            value = reminderTimeText,
-                            onValueChange = { reminderTimeText = it },
-                            label = "提醒时间（HH:mm）",
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                        )
-                    }
-                    tags.forEach { tag ->
-                        CheckboxPreference(
-                            title = "#${tag.name}",
-                            checked = tag.id in selectedTagIds,
-                            onCheckedChange = { checked ->
-                                selectedTagIds = if (checked) selectedTagIds + tag.id else selectedTagIds - tag.id
-                            },
-                        )
-                    }
                 }
             }
             item {
                 SmallTitle("子任务")
-                Card(modifier = Modifier.padding(horizontal = 12.dp)) {
-                    if (childTasks.isNotEmpty()) {
-                        childTasks.forEach { child ->
-                            CheckboxPreference(
-                                title = child.title,
-                                checked = child.status.name == "COMPLETED",
-                                onCheckedChange = { checked -> scope.launch { repository.complete(child.id, checked) } },
-                            )
-                        }
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    childTasks.forEach { child ->
+                        TaskRow(
+                            title = child.title,
+                            completed = child.status == TaskStatus.COMPLETED,
+                            priority = child.priority,
+                            dueText = child.dueDate?.toString(),
+                            onToggle = { scope.launch { repository.complete(child.id, child.status != TaskStatus.COMPLETED) } },
+                            onClick = {},
+                        )
                     }
                     newSubtaskTitles.forEach { child ->
-                        Text(text = child, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-                        TextField(value = subtaskDraft, onValueChange = { subtaskDraft = it }, label = "添加子任务", singleLine = true, modifier = Modifier.weight(1f))
-                        TextButton(
-                            text = "添加",
-                            onClick = {
-                                if (subtaskDraft.isNotBlank()) {
-                                    newSubtaskTitles += subtaskDraft.trim()
-                                    subtaskDraft = ""
-                                }
-                            },
+                        TaskRow(
+                            title = child, completed = false, priority = TaskPriority.NONE, dueText = selectedDate?.toString(),
+                            onToggle = {}, onClick = {},
                         )
+                    }
+                    Card {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                            TextField(value = subtaskDraft, onValueChange = { subtaskDraft = it }, label = "添加子任务", singleLine = true, modifier = Modifier.weight(1f))
+                            TextButton(
+                                text = "添加",
+                                onClick = {
+                                    if (subtaskDraft.isNotBlank()) {
+                                        newSubtaskTitles += subtaskDraft.trim()
+                                        subtaskDraft = ""
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    if (existing != null) {
+                    val loadedTask = existing
+                    if (loadedTask != null && loadedTask.status != TaskStatus.ARCHIVED) {
                         TextButton(
-                            text = "归档",
+                            text = "放弃",
                             onClick = {
                                 scope.launch {
-                                    repository.archive(existing!!.id)
-                                    reminderScheduler.cancel(existing!!.id)
+                                    repository.archive(loadedTask.id)
+                                    reminderScheduler.cancel(loadedTask.id)
                                     childTasks.forEach { reminderScheduler.cancel(it.id) }
                                     onDone()
                                 }
                             },
                             modifier = Modifier.weight(1f),
                         )
+                    }
+                    if (loadedTask != null) {
                         TextButton(
                             text = "删除",
                             onClick = { showDeleteDialog = true },
@@ -229,26 +272,25 @@ fun TaskEditorScreen(
                     TextButton(text = "取消", onClick = onDone, modifier = Modifier.weight(1f))
                     TextButton(
                         text = "保存",
+                        enabled = title.isNotBlank() && (taskId == null || initialized),
                         onClick = {
                             if (title.isNotBlank()) {
                                 scope.launch {
-                                    val dueDate = dueEpochDay?.let(LocalDate::ofEpochDay)
-                                    val dueTime = dueTimeText.toLocalTimeOrNull()
-                                    val reminderTime = reminderTimeText.toLocalTimeOrNull() ?: java.time.LocalTime.of(9, 0)
-                                    val reminderAt = dueDate?.atTime(reminderTime)?.takeIf { reminderEnabled }
+                                    val dueTime = selectedTime?.let { selectedDate?.atTime(it) }
+                                    val reminderAt = selectedReminderTime?.let { selectedDate?.atTime(it) }
                                     val task = existing?.copy(
-                                        title = title.trim(), note = note.trim(), dueDate = dueDate,
+                                        title = title.trim(), note = note.trim(), dueDate = selectedDate,
                                         priority = TaskPriority.entries[priorityIndex],
-                                        repeatRule = listOf(null, "DAILY", "WEEKLY")[repeatIndex],
+                                        repeatRule = RepeatRules[repeatIndex],
                                         reminderAt = reminderAt,
-                                        dueTime = dueDate?.let { date -> dueTime?.let(date::atTime) },
+                                        dueTime = dueTime,
                                         tagIds = selectedTagIds,
                                     ) ?: Task(
-                                        title = title.trim(), note = note.trim(), listId = lists.firstOrNull { it.id == selectedListId }?.id ?: lists.firstOrNull()?.id.orEmpty(), dueDate = dueDate,
+                                        title = title.trim(), note = note.trim(), listId = lists.firstOrNull { it.id == selectedListId }?.id ?: lists.firstOrNull()?.id.orEmpty(), dueDate = selectedDate,
                                         priority = TaskPriority.entries[priorityIndex],
-                                        repeatRule = listOf(null, "DAILY", "WEEKLY")[repeatIndex],
+                                        repeatRule = RepeatRules[repeatIndex],
                                         reminderAt = reminderAt,
-                                        dueTime = dueDate?.let { date -> dueTime?.let(date::atTime) },
+                                        dueTime = dueTime,
                                         tagIds = selectedTagIds,
                                     )
                                     if (existing == null) repository.create(task) else repository.update(task)
@@ -256,7 +298,7 @@ fun TaskEditorScreen(
                                         repository.create(Task(listId = task.listId, parentId = task.id, title = childTitle, dueDate = task.dueDate))
                                     }
                                     reminderScheduler.cancel(task.id)
-                                    reminderAt?.let {
+                                    reminderAt?.takeIf { task.status == TaskStatus.ACTIVE }?.let {
                                         reminderScheduler.schedule(
                                             ReminderSpec(task.id, task.title, it.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
                                         )
@@ -295,5 +337,3 @@ fun TaskEditorScreen(
         }
     }
 }
-
-private fun String.toLocalTimeOrNull(): java.time.LocalTime? = runCatching { java.time.LocalTime.parse(trim()) }.getOrNull()

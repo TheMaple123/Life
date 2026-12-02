@@ -9,7 +9,12 @@ sealed interface TodoRoute : NavKey {
     data object Main : TodoRoute
 
     @Serializable
-    data class EditTask(val id: String? = null, val epochDay: Long? = null) : TodoRoute
+    data class EditTask(
+        val id: String? = null,
+        val epochDay: Long? = null,
+        val listId: String? = null,
+        val tagId: String? = null,
+    ) : TodoRoute
 
     @Serializable
     data class EditEvent(val id: String? = null, val epochDay: Long? = null) : TodoRoute

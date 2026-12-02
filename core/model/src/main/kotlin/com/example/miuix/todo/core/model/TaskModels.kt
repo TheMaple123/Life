@@ -8,6 +8,8 @@ enum class TaskStatus { ACTIVE, COMPLETED, ARCHIVED }
 enum class TaskPriority { NONE, LOW, MEDIUM, HIGH }
 enum class AppThemeMode { SYSTEM, LIGHT, DARK }
 
+const val INBOX_LIST_ID = "inbox"
+
 data class AppSettings(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val dynamicColor: Boolean = false,

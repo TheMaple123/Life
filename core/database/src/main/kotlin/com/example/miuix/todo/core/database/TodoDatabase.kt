@@ -6,10 +6,11 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.miuix.todo.core.model.INBOX_LIST_ID
 
 @Database(
     entities = [TaskEntity::class, TaskListEntity::class, CalendarEventEntity::class, TagEntity::class, HabitEntity::class, HabitLogEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class TodoDatabase : RoomDatabase() {
@@ -32,11 +33,24 @@ abstract class TodoDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "INSERT OR IGNORE INTO task_lists (id, name, color) VALUES (?, ?, ?)",
+                    arrayOf<Any>(INBOX_LIST_ID, "收集箱", 0xFF3482FFL),
+                )
+                database.execSQL(
+                    "UPDATE task_lists SET name = ? WHERE id = ? AND name = ?",
+                    arrayOf("收集箱", INBOX_LIST_ID, "收件箱"),
+                )
+            }
+        }
+
         fun create(context: Context): TodoDatabase = Room.databaseBuilder(
             context.applicationContext,
             TodoDatabase::class.java,
             "miuix-todo.db",
-        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
             .addCallback(object : Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {
                     db.seedDefaults()

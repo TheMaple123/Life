@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import com.example.miuix.todo.core.model.INBOX_LIST_ID
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -44,8 +45,8 @@ interface TaskDao {
     @Query("DELETE FROM calendar_events WHERE id = :id")
     suspend fun deleteEvent(id: String)
 
-    @Query("SELECT id FROM task_lists WHERE id != :excludedId ORDER BY name LIMIT 1")
-    suspend fun findReplacementListId(excludedId: String): String?
+    @Query("SELECT id FROM task_lists WHERE id != :excludedId ORDER BY CASE WHEN id = :inboxId THEN 0 ELSE 1 END, name LIMIT 1")
+    suspend fun findReplacementListId(excludedId: String, inboxId: String): String?
 
     @Query("UPDATE tasks SET listId = :replacementId WHERE listId = :deletedId")
     suspend fun moveTasksToList(deletedId: String, replacementId: String)
@@ -64,7 +65,8 @@ interface TaskDao {
 
     @Transaction
     suspend fun deleteListAndMoveTasks(id: String): Boolean {
-        val replacementId = findReplacementListId(id) ?: return false
+        if (id == INBOX_LIST_ID) return false
+        val replacementId = findReplacementListId(id, INBOX_LIST_ID) ?: return false
         moveTasksToList(deletedId = id, replacementId = replacementId)
         deleteListRow(id)
         return true
