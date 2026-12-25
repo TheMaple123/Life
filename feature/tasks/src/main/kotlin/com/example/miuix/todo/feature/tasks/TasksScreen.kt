@@ -1,29 +1,46 @@
 package com.example.miuix.todo.feature.tasks
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.miuix.todo.core.designsystem.TaskRow
@@ -32,32 +49,42 @@ import com.example.miuix.todo.core.domain.ReminderScheduler
 import com.example.miuix.todo.core.domain.ReminderSpec
 import com.example.miuix.todo.core.domain.TaskRepository
 import com.example.miuix.todo.core.model.INBOX_LIST_ID
+import com.example.miuix.todo.core.model.Task
 import com.example.miuix.todo.core.model.TaskQuery
 import com.example.miuix.todo.core.model.TaskStatus
 import com.example.miuix.todo.core.navigation.TodoRoute
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.FloatingActionButton
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.Close
 import top.yukonga.miuix.kmp.icon.basic.Search
 import top.yukonga.miuix.kmp.icon.basic.Sidebar
 import top.yukonga.miuix.kmp.icon.extended.Add
+import top.yukonga.miuix.kmp.icon.extended.ExpandLess
+import top.yukonga.miuix.kmp.icon.extended.ExpandMore
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private val ReminderDateTimeFormat = DateTimeFormatter.ofPattern("M月d日 HH:mm")
+private const val TaskPlacementDurationMillis = 220
+private val TaskPlacementSpec = tween<IntOffset>(TaskPlacementDurationMillis, easing = FastOutSlowInEasing)
+
+private class TaskCompletion {
+    val titleProgress = Animatable(0f)
+    var keepInMain by mutableStateOf(true)
+}
 
 @Composable
 fun TasksScreen(
@@ -72,6 +99,7 @@ fun TasksScreen(
     var search by rememberSaveable { mutableStateOf("") }
     var searchVisible by rememberSaveable { mutableStateOf(false) }
     var sidebarVisible by rememberSaveable { mutableStateOf(false) }
+    var finishedExpanded by rememberSaveable { mutableStateOf(true) }
     val listFlow = remember(repository) { repository.observeLists() }
     val tagFlow = remember(repository) { repository.observeTags() }
     val tasksFlow = remember(repository) {
@@ -80,6 +108,11 @@ fun TasksScreen(
     val observedLists by listFlow.collectAsStateWithLifecycle(initialValue = null)
     val observedTags by tagFlow.collectAsStateWithLifecycle(initialValue = null)
     val allTasks by tasksFlow.collectAsStateWithLifecycle(initialValue = null)
+    val completing = remember(repository) { mutableStateMapOf<String, TaskCompletion>() }
+    val completionSnapshot = completing.toMap()
+    val completingInMain = if (completionSnapshot.isEmpty()) emptySet() else {
+        completionSnapshot.filterValues { it.keepInMain }.keys
+    }
     val lists = observedLists.orEmpty()
     val tags = observedTags.orEmpty()
     val now by produceState(LocalDateTime.now()) {
@@ -89,17 +122,22 @@ fun TasksScreen(
         }
     }
     val today = now.toLocalDate()
-    val sections = remember(allTasks, today) { TaskSections(allTasks.orEmpty(), today) }
-    val reminders = remember(sections, now) { sections.upcomingReminders(now) }
-    val viewTasks = if (view == TaskView.REMINDERS) reminders else sections.tasksFor(view, categoryId)
-    val query = search.trim()
-    val tasks = remember(viewTasks, view, query, allTasks) {
-        if (query.isEmpty()) viewTasks else {
-            val candidates = if (view == TaskView.ALL) {
-                allTasks.orEmpty().filter { it.status != TaskStatus.ARCHIVED }
-            } else viewTasks
-            candidates.filter { it.title.contains(query, ignoreCase = true) || it.note.contains(query, ignoreCase = true) }
+    val sections = remember(allTasks, today, completingInMain) {
+        val tasks = allTasks.orEmpty()
+        // Save immediately, but keep the row in place until its feedback has played.
+        val displayed = if (completingInMain.isEmpty()) tasks else tasks.map { task ->
+            if (task.status == TaskStatus.COMPLETED && task.id in completingInMain) {
+                task.copy(status = TaskStatus.ACTIVE)
+            } else {
+                task
+            }
         }
+        TaskSections(displayed, today)
+    }
+    val reminders = remember(sections, now) { sections.upcomingReminders(now) }
+    val query = search.trim()
+    val taskGroups = remember(sections, view, categoryId, query, reminders) {
+        sections.groupsFor(view, categoryId, query, reminders)
     }
     val title = when (view) {
         TaskView.LIST -> lists.find { it.id == categoryId }?.name ?: view.title
@@ -111,6 +149,36 @@ fun TasksScreen(
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
     val searchFocus = remember { FocusRequester() }
+
+    fun completeTask(task: Task) {
+        if (task.id in completing) return
+        val completion = TaskCompletion()
+        completing[task.id] = completion
+        scope.launch {
+            try {
+                coroutineScope {
+                    launch {
+                        repository.complete(task.id, completed = true)
+                        reminderScheduler?.cancel(task.id)
+                    }
+                    completion.titleProgress.animateTo(1f, tween(380, easing = LinearEasing))
+                }
+                snapshotFlow { allTasks?.find { it.id == task.id }?.status }
+                    .first { it != TaskStatus.ACTIVE }
+                val firstVisibleIndex = listState.firstVisibleItemIndex
+                if (listState.layoutInfo.visibleItemsInfo.any { it.index == firstVisibleIndex && it.key == task.id }) {
+                    // Stay at this scroll position instead of following the row into the finished group.
+                    listState.requestScrollToItem(firstVisibleIndex, listState.firstVisibleItemScrollOffset)
+                }
+                completion.keepInMain = false
+                // Give the list a frame to start moving the row before timing its travel.
+                withFrameNanos {}
+                animate(0f, 1f, animationSpec = tween(TaskPlacementDurationMillis)) { _, _ -> }
+            } finally {
+                completing.remove(task.id)
+            }
+        }
+    }
 
     fun selectView(nextView: TaskView, id: String? = null) {
         view = nextView
@@ -154,6 +222,7 @@ fun TasksScreen(
             TodoTopAppBar(
                 title = title,
                 scrollBehavior = scrollBehavior,
+                startsWithSectionTitle = !searchVisible && taskGroups.main.isEmpty() && taskGroups.finished.isNotEmpty(),
                 navigationIcon = {
                     IconButton(onClick = { sidebarVisible = true }) {
                         Icon(MiuixIcons.Basic.Sidebar, contentDescription = "打开待办侧栏")
@@ -188,57 +257,67 @@ fun TasksScreen(
                         onValueChange = { search = it },
                         label = "搜索任务标题或备注",
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).focusRequester(searchFocus),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).focusRequester(searchFocus),
                     )
                 }
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(top = 4.dp, bottom = 88.dp),
+                    contentPadding = PaddingValues(bottom = 88.dp),
                     modifier = Modifier.weight(1f).nestedScroll(scrollBehavior.nestedScrollConnection),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(tasks, key = { it.id }) { task ->
-                        fun activateTask() {
-                            scope.launch {
-                                repository.complete(task.id, completed = false)
-                                task.reminderAt?.takeIf { it.isAfter(LocalDateTime.now()) }?.let {
-                                    reminderScheduler?.schedule(
-                                        ReminderSpec(task.id, task.title, it.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()),
-                                    )
-                                }
-                            }
-                        }
-                        if (task.status == TaskStatus.ARCHIVED) {
-                            Card {
-                                BasicComponent(
-                                    title = task.title,
-                                    summary = task.dueDate?.toString() ?: "无截止日期",
-                                    onClick = { onEditTask(task.id) },
-                                    endActions = { TextButton("恢复", onClick = ::activateTask) },
-                                )
-                            }
-                        } else {
-                            TaskRow(
-                                title = task.title,
-                                completed = task.status == TaskStatus.COMPLETED,
-                                priority = task.priority,
-                                dueText = if (view == TaskView.REMINDERS) {
-                                    task.reminderAt?.format(ReminderDateTimeFormat)
+                    val taskRow: @Composable (Task, Modifier) -> Unit = { task, modifier ->
+                        val isActive = task.status == TaskStatus.ACTIVE
+                        val completion = completionSnapshot[task.id]
+                        TaskRow(
+                            title = task.title,
+                            status = if (completion?.keepInMain == true) TaskStatus.COMPLETED else task.status,
+                            priority = task.priority,
+                            dueText = if (view == TaskView.REMINDERS) {
+                                task.reminderAt?.format(ReminderDateTimeFormat)
+                            } else {
+                                task.dueDate?.toString()
+                            },
+                            onToggle = toggle@{
+                                if (task.id in completing) return@toggle
+                                if (isActive) {
+                                    completeTask(task)
                                 } else {
-                                    task.dueDate?.toString()
-                                },
-                                onToggle = {
-                                    if (task.status == TaskStatus.COMPLETED) activateTask()
-                                    else scope.launch {
-                                        repository.complete(task.id, completed = true)
-                                        reminderScheduler?.cancel(task.id)
+                                    scope.launch {
+                                        repository.complete(task.id, completed = false)
+                                        task.reminderAt?.takeIf { it.isAfter(LocalDateTime.now()) }?.let {
+                                            reminderScheduler?.schedule(
+                                                ReminderSpec(task.id, task.title, it.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()),
+                                            )
+                                        }
                                     }
-                                },
-                                onClick = { onEditTask(task.id) },
+                                }
+                            },
+                            onClick = { onEditTask(task.id) },
+                            modifier = modifier,
+                            completionProgress = completion?.titleProgress?.asState(),
+                            accentCompletedCheckbox = completion != null,
+                        )
+                    }
+                    items(taskGroups.main, key = { it.id }) {
+                        taskRow(it, Modifier.animateItem(placementSpec = TaskPlacementSpec))
+                    }
+                    if (taskGroups.finished.isNotEmpty()) {
+                        item(key = "finished-tasks-heading") {
+                            FinishedTasksTitle(
+                                expanded = finishedExpanded,
+                                firstItem = taskGroups.main.isEmpty(),
+                                onToggle = { finishedExpanded = !finishedExpanded },
+                                modifier = Modifier.animateItem(placementSpec = TaskPlacementSpec),
                             )
                         }
+                        if (finishedExpanded) {
+                            items(taskGroups.finished, key = { it.id }) {
+                                taskRow(it, Modifier.animateItem(placementSpec = TaskPlacementSpec))
+                            }
+                        }
                     }
-                    if (allTasks != null && tasks.isEmpty()) {
+                    if (allTasks != null && taskGroups.main.isEmpty() && taskGroups.finished.isEmpty()) {
                         item {
                             Text(
                                 text = when {
@@ -247,7 +326,7 @@ fun TasksScreen(
                                     view == TaskView.ARCHIVED -> "没有已放弃的任务"
                                     else -> "暂时没有任务"
                                 },
-                                modifier = Modifier.padding(24.dp),
+                                modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
                         }
@@ -277,5 +356,33 @@ fun TasksScreen(
                 onDismiss = { sidebarVisible = false },
             )
         }
+    }
+}
+
+@Composable
+private fun FinishedTasksTitle(
+    expanded: Boolean,
+    firstItem: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val toggleLabel = if (expanded) "收起已完成和已放弃的任务" else "展开已完成和已放弃的任务"
+    Row(
+        modifier = modifier.fillMaxWidth()
+            .clickable(role = Role.Button, onClickLabel = toggleLabel, onClick = onToggle)
+            .semantics {
+                heading()
+                stateDescription = if (expanded) "已展开" else "已收起"
+            }
+            .padding(start = 12.dp, end = 12.dp, top = if (firstItem) 8.dp else 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SmallTitle("已完成&已放弃", modifier = Modifier.weight(1f), insideMargin = PaddingValues(0.dp))
+        Icon(
+            imageVector = if (expanded) MiuixIcons.ExpandLess else MiuixIcons.ExpandMore,
+            contentDescription = null,
+            tint = MiuixTheme.colorScheme.onBackgroundVariant,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }

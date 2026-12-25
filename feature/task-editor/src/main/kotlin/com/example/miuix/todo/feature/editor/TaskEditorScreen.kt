@@ -1,8 +1,12 @@
 package com.example.miuix.todo.feature.editor
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,10 +15,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
@@ -34,6 +38,7 @@ import com.example.miuix.todo.core.designsystem.BackNavigationButton
 import com.example.miuix.todo.core.designsystem.TaskRow
 import com.example.miuix.todo.core.designsystem.TodoTopAppBar
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import kotlinx.coroutines.flow.flowOf
@@ -49,10 +54,39 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+import top.yukonga.miuix.kmp.icon.extended.Close
+import top.yukonga.miuix.kmp.icon.extended.Ok
+import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 
 private val RepeatRules = listOf(null, "DAILY", "WEEKLY")
+
+@Composable
+fun NewTaskBottomSheet(
+    repository: TaskRepository,
+    reminderScheduler: ReminderScheduler,
+    initialEpochDay: Long?,
+    initialListId: String?,
+    initialTagId: String?,
+    show: Boolean,
+    onDismissRequest: () -> Unit,
+    onDismissFinished: () -> Unit,
+) {
+    TaskEditor(
+        repository = repository,
+        reminderScheduler = reminderScheduler,
+        taskId = null,
+        initialEpochDay = initialEpochDay,
+        initialListId = initialListId,
+        initialTagId = initialTagId,
+        onEditSubtask = {},
+        onDone = onDismissRequest,
+        sheetVisible = show,
+        onSheetDismissFinished = onDismissFinished,
+    )
+}
 
 @Composable
 fun TaskEditorScreen(
@@ -62,16 +96,34 @@ fun TaskEditorScreen(
     initialEpochDay: Long?,
     initialListId: String? = null,
     initialTagId: String? = null,
+    onEditSubtask: (String) -> Unit,
     onDone: () -> Unit,
+) {
+    TaskEditor(repository, reminderScheduler, taskId, initialEpochDay, initialListId, initialTagId, onEditSubtask, onDone)
+}
+
+@Composable
+private fun TaskEditor(
+    repository: TaskRepository,
+    reminderScheduler: ReminderScheduler,
+    taskId: String?,
+    initialEpochDay: Long?,
+    initialListId: String?,
+    initialTagId: String?,
+    onEditSubtask: (String) -> Unit,
+    onDone: () -> Unit,
+    sheetVisible: Boolean? = null,
+    onSheetDismissFinished: (() -> Unit)? = null,
 ) {
     val taskFlow = remember(repository, taskId) { taskId?.let(repository::observeTask) ?: flowOf(null) }
     val existing by taskFlow.collectAsStateWithLifecycle(initialValue = null)
     val tagsFlow = remember(repository) { repository.observeTags() }
     val listsFlow = remember(repository) { repository.observeLists() }
     val tags by tagsFlow.collectAsStateWithLifecycle(emptyList())
-    val lists by listsFlow.collectAsStateWithLifecycle(emptyList())
+    val observedLists by listsFlow.collectAsStateWithLifecycle(initialValue = null)
+    val lists = observedLists.orEmpty()
     val childTaskFlow = remember(repository, taskId) {
-        taskId?.let { repository.observeTasks(TaskQuery(parentId = it, includeCompleted = true)) }
+        taskId?.let { repository.observeTasks(TaskQuery(parentId = it, includeCompleted = true, includeArchived = true)) }
             ?: flowOf(emptyList())
     }
     val childTasks by childTaskFlow.collectAsStateWithLifecycle(emptyList())
@@ -95,7 +147,8 @@ fun TaskEditorScreen(
     var selectedListId by rememberSaveable(taskId, initialListId) { mutableStateOf(initialListId ?: INBOX_LIST_ID) }
     var subtaskDraft by rememberSaveable(taskId) { mutableStateOf("") }
     var scheduleExpanded by rememberSaveable(taskId) { mutableStateOf(false) }
-    val newSubtaskTitles = remember(taskId) { mutableStateListOf<String>() }
+    var newSubtaskTitles by rememberSaveable(taskId) { mutableStateOf(arrayListOf<String>()) }
+    var saving by remember(taskId) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(existing?.id) {
@@ -113,15 +166,46 @@ fun TaskEditorScreen(
         initialized = true
     }
 
-    Scaffold(
-        topBar = {
-            TodoTopAppBar(
-                title = if (taskId == null) "新建任务" else "编辑任务",
-                navigationIcon = { BackNavigationButton(onDone) },
-            )
-        },
-    ) { padding ->
-        LazyColumn(contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val canSave = title.isNotBlank() && !saving && (taskId == null || initialized)
+
+    fun saveTask() {
+        if (title.isBlank() || saving || (taskId != null && !initialized)) return
+        val dueTime = selectedTime?.let { selectedDate?.atTime(it) }
+        val reminderAt = selectedReminderTime?.let { selectedDate?.atTime(it) }
+        val listId = if (observedLists?.none { it.id == selectedListId } == true) INBOX_LIST_ID else selectedListId
+        val savedTask = existing ?: Task(listId = listId, title = title.trim())
+        val task = savedTask.copy(
+            title = title.trim(), note = note.trim(), dueDate = selectedDate,
+            priority = TaskPriority.entries[priorityIndex],
+            repeatRule = RepeatRules[repeatIndex],
+            reminderAt = reminderAt,
+            dueTime = dueTime,
+            tagIds = selectedTagIds,
+        )
+        val subtasks = newSubtaskTitles
+        saving = true
+        scope.launch {
+            try {
+                if (taskId == null) repository.create(task) else repository.update(task)
+                subtasks.forEach { childTitle ->
+                    repository.create(Task(listId = task.listId, parentId = task.id, title = childTitle, dueDate = task.dueDate))
+                }
+                reminderScheduler.cancel(task.id)
+                reminderAt?.takeIf { task.status == TaskStatus.ACTIVE }?.let {
+                    reminderScheduler.schedule(
+                        ReminderSpec(task.id, task.title, it.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
+                    )
+                }
+                onDone()
+            } finally {
+                saving = false
+            }
+        }
+    }
+    val latestSave by rememberUpdatedState { saveTask() }
+
+    val form: @Composable (Modifier, PaddingValues) -> Unit = { modifier, padding ->
+        LazyColumn(modifier = modifier, contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 TextField(value = title, onValueChange = { title = it }, label = "任务标题", singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
             }
@@ -214,18 +298,34 @@ fun TaskEditorScreen(
                 SmallTitle("子任务")
                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     childTasks.forEach { child ->
+                        val openChild = { onEditSubtask(child.id) }
+                        val toggleChild: () -> Unit = {
+                            scope.launch {
+                                val completed = child.status == TaskStatus.ACTIVE
+                                repository.complete(child.id, completed)
+                                if (completed) {
+                                    reminderScheduler.cancel(child.id)
+                                } else {
+                                    child.reminderAt?.takeIf { it.isAfter(LocalDateTime.now()) }?.let {
+                                        reminderScheduler.schedule(
+                                            ReminderSpec(child.id, child.title, it.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         TaskRow(
                             title = child.title,
-                            completed = child.status == TaskStatus.COMPLETED,
+                            status = child.status,
                             priority = child.priority,
                             dueText = child.dueDate?.toString(),
-                            onToggle = { scope.launch { repository.complete(child.id, child.status != TaskStatus.COMPLETED) } },
-                            onClick = {},
+                            onToggle = toggleChild,
+                            onClick = openChild,
                         )
                     }
                     newSubtaskTitles.forEach { child ->
                         TaskRow(
-                            title = child, completed = false, priority = TaskPriority.NONE, dueText = selectedDate?.toString(),
+                            title = child, status = TaskStatus.ACTIVE, priority = TaskPriority.NONE, dueText = selectedDate?.toString(),
                             onToggle = {}, onClick = {},
                         )
                     }
@@ -236,7 +336,7 @@ fun TaskEditorScreen(
                                 text = "添加",
                                 onClick = {
                                     if (subtaskDraft.isNotBlank()) {
-                                        newSubtaskTitles += subtaskDraft.trim()
+                                        newSubtaskTitles = ArrayList(newSubtaskTitles + subtaskDraft.trim())
                                         subtaskDraft = ""
                                     }
                                 },
@@ -245,7 +345,7 @@ fun TaskEditorScreen(
                     }
                 }
             }
-            item {
+            if (sheetVisible == null) item {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                     val loadedTask = existing
                     if (loadedTask != null && loadedTask.status != TaskStatus.ARCHIVED) {
@@ -272,47 +372,48 @@ fun TaskEditorScreen(
                     TextButton(text = "取消", onClick = onDone, modifier = Modifier.weight(1f))
                     TextButton(
                         text = "保存",
-                        enabled = title.isNotBlank() && (taskId == null || initialized),
-                        onClick = {
-                            if (title.isNotBlank()) {
-                                scope.launch {
-                                    val dueTime = selectedTime?.let { selectedDate?.atTime(it) }
-                                    val reminderAt = selectedReminderTime?.let { selectedDate?.atTime(it) }
-                                    val task = existing?.copy(
-                                        title = title.trim(), note = note.trim(), dueDate = selectedDate,
-                                        priority = TaskPriority.entries[priorityIndex],
-                                        repeatRule = RepeatRules[repeatIndex],
-                                        reminderAt = reminderAt,
-                                        dueTime = dueTime,
-                                        tagIds = selectedTagIds,
-                                    ) ?: Task(
-                                        title = title.trim(), note = note.trim(), listId = lists.firstOrNull { it.id == selectedListId }?.id ?: lists.firstOrNull()?.id.orEmpty(), dueDate = selectedDate,
-                                        priority = TaskPriority.entries[priorityIndex],
-                                        repeatRule = RepeatRules[repeatIndex],
-                                        reminderAt = reminderAt,
-                                        dueTime = dueTime,
-                                        tagIds = selectedTagIds,
-                                    )
-                                    if (existing == null) repository.create(task) else repository.update(task)
-                                    newSubtaskTitles.forEach { childTitle ->
-                                        repository.create(Task(listId = task.listId, parentId = task.id, title = childTitle, dueDate = task.dueDate))
-                                    }
-                                    reminderScheduler.cancel(task.id)
-                                    reminderAt?.takeIf { task.status == TaskStatus.ACTIVE }?.let {
-                                        reminderScheduler.schedule(
-                                            ReminderSpec(task.id, task.title, it.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
-                                        )
-                                    }
-                                    onDone()
-                                }
-                            }
-                        },
+                        enabled = canSave,
+                        onClick = { latestSave() },
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.textButtonColorsPrimary(),
                     )
                 }
             }
         }
+    }
+    if (sheetVisible != null) {
+        OverlayBottomSheet(
+            show = sheetVisible,
+            title = "新建任务",
+            startAction = {
+                IconButton(onClick = onDone, enabled = !saving && sheetVisible, minWidth = 48.dp, minHeight = 48.dp) {
+                    Icon(MiuixIcons.Close, contentDescription = "取消")
+                }
+            },
+            endAction = {
+                val enabled = canSave && sheetVisible
+                val colors = MiuixTheme.colorScheme
+                IconButton(onClick = { latestSave() }, enabled = enabled, minWidth = 48.dp, minHeight = 48.dp) {
+                    Icon(MiuixIcons.Ok, contentDescription = "保存", tint = if (enabled) colors.primary else colors.disabledOnSurface)
+                }
+            },
+            allowDismiss = !saving,
+            onDismissRequest = onDone,
+            onDismissFinished = onSheetDismissFinished,
+        ) {
+            BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                form(Modifier.fillMaxWidth().heightIn(max = maxHeight * 0.88f), PaddingValues(vertical = 12.dp))
+            }
+        }
+    } else {
+        Scaffold(
+            topBar = {
+                TodoTopAppBar(
+                    title = if (taskId == null) "新建任务" else "编辑任务",
+                    navigationIcon = { BackNavigationButton(onDone) },
+                )
+            },
+        ) { padding -> form(Modifier, padding) }
     }
     if (showDeleteDialog && existing != null) {
         Dialog(onDismissRequest = { showDeleteDialog = false }) {

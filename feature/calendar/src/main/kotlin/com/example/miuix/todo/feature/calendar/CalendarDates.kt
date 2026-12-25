@@ -64,8 +64,9 @@ internal fun observeCalendarEvents(repository: TaskRepository, page: Int, expand
 }
 
 internal class CalendarTasks(tasks: List<Task>) {
-    private val byDate = tasks.filter { it.dueDate != null }.groupBy { it.dueDate }
-    private val recurring = tasks.filter { it.dueDate != null && (it.repeatRule == "DAILY" || it.repeatRule == "WEEKLY") }
+    private val datedTasks = tasks.filter { it.parentId == null && it.dueDate != null }
+    private val byDate = datedTasks.groupBy { it.dueDate }
+    private val recurring = datedTasks.filter { it.repeatRule == "DAILY" || it.repeatRule == "WEEKLY" }
 
     fun hasOn(date: LocalDate): Boolean =
         date in byDate || recurring.any { OccurrenceCalculator.occursOn(it, date) }

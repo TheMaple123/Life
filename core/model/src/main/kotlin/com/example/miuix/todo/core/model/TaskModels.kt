@@ -2,6 +2,7 @@ package com.example.miuix.todo.core.model
 
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.util.UUID
 
 enum class TaskStatus { ACTIVE, COMPLETED, ARCHIVED }
@@ -51,18 +52,35 @@ data class CalendarEvent(
     val color: Long = 0xFF3482FF,
 )
 
+enum class HabitFrequency { DAYS, WEEKLY, INTERVAL }
+
 data class Habit(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
     val weekdays: Set<Int> = setOf(1, 2, 3, 4, 5, 6, 7),
     val active: Boolean = true,
     val createdAt: LocalDate = LocalDate.now(),
+    val frequency: HabitFrequency = HabitFrequency.DAYS,
+    val weeklyTarget: Int = 3,
+    val intervalDays: Int = 2,
+    val dailyGoal: Int = 1,
+    val startDate: LocalDate = createdAt,
+    val durationDays: Int? = null,
+    val reminderTimes: Set<LocalTime> = emptySet(),
 )
 
 data class HabitLog(
     val habitId: String,
     val date: LocalDate,
     val completed: Boolean,
+    val count: Int = if (completed) 1 else 0,
+)
+
+data class HabitNote(
+    val id: String = UUID.randomUUID().toString(),
+    val habitId: String,
+    val date: LocalDate,
+    val text: String,
 )
 
 data class StatsReport(

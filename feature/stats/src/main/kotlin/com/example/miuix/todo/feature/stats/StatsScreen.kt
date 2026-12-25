@@ -33,7 +33,7 @@ fun StatsScreen(repository: TaskRepository, onBack: () -> Unit) {
             )
         },
     ) { padding ->
-        Column(modifier = Modifier.padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.padding(padding).padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 MetricCard("今日完成", "${report?.completedToday ?: 0}", Modifier.weight(1f))
                 MetricCard("今日任务", "${report?.totalToday ?: 0}", Modifier.weight(1f))

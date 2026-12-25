@@ -1,0 +1,11 @@
+# App entry points and the Compose home screen exercised by a cold launch.
+HSPLcom/example/miuix/todo/TodoApplication;->**(**)**
+HSPLcom/example/miuix/todo/MainActivity;->**(**)**
+HSPLcom/example/miuix/todo/MainActivityKt;->**(**)**
+HSPLcom/example/miuix/todo/AppContainer;->**(**)**
+HSPLcom/example/miuix/todo/core/data/SharedPreferencesSettingsRepository;-><init>(Landroid/content/Context;)V
+HSPLcom/example/miuix/todo/core/designsystem/TodoThemeKt;->**(**)**
+HSPLcom/example/miuix/todo/feature/home/HomeScreenKt;->**(**)**
+HSPLtop/yukonga/miuix/kmp/nav/core/NavDisplayKt;->**(**)**
+HSPLtop/yukonga/miuix/kmp/basic/NavigationBarKt;->**(**)**
+HSPLtop/yukonga/miuix/kmp/basic/ScaffoldKt;->**(**)**

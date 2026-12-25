@@ -4,11 +4,7 @@ import android.icu.util.Calendar
 import android.icu.util.ChineseCalendar
 import android.icu.util.TimeZone
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -24,13 +22,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -42,6 +40,9 @@ import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
+import java.time.temporal.ChronoUnit
+import kotlin.math.abs
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -61,6 +62,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 
 private val WeekdayNames = listOf("日", "一", "二", "三", "四", "五", "六")
+private val FirstPickerMonth = YearMonth.of(1900, 1)
+private const val PickerMonthPages = (2100 - 1900 + 1) * 12
 private val LunarMonthNames = listOf("正", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "腊")
 private val LunarDayNames = listOf(
     "初一", "初二", "初三", "初四", "初五", "初六", "初七", "初八", "初九", "初十",
@@ -82,22 +85,23 @@ internal fun TaskSchedulePicker(
     modifier: Modifier = Modifier,
 ) {
     val today = LocalDate.now()
-    var monthKey by rememberSaveable { mutableStateOf((date ?: today).withDayOfMonth(1).toEpochDay()) }
-    val month = YearMonth.from(LocalDate.ofEpochDay(monthKey))
+    val pager = rememberPagerState(
+        initialPage = pickerMonthPage(date ?: today),
+        pageCount = { PickerMonthPages },
+    )
+    val scope = rememberCoroutineScope()
+    val month = FirstPickerMonth.plusMonths(pager.currentPage.toLong())
     var picker by rememberSaveable { mutableStateOf<TimePickerTarget?>(null) }
 
     LaunchedEffect(date) {
-        if (date != null) monthKey = date.withDayOfMonth(1).toEpochDay()
+        val page = date?.let(::pickerMonthPage) ?: return@LaunchedEffect
+        if (page != pager.currentPage) pager.scrollToPage(page)
     }
 
-    fun selectDate(value: LocalDate) {
-        monthKey = value.withDayOfMonth(1).toEpochDay()
-        onDateChange(value)
+    fun stepMonth(offset: Int) {
+        val target = (pager.settledPage + offset).coerceIn(0, pager.pageCount - 1)
+        if (abs(target - pager.currentPage) <= 1) scope.launch { pager.animateScrollToPage(target) }
     }
-
-    var monthDrag by remember { mutableStateOf(0f) }
-    val swipeThreshold = with(LocalDensity.current) { 48.dp.toPx() }
-    val monthDragState = rememberDraggableState { monthDrag += it }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -109,52 +113,30 @@ internal fun TaskSchedulePicker(
                 style = MiuixTheme.textStyles.title3,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = { monthKey = month.minusMonths(1).atDay(1).toEpochDay() }, minWidth = 48.dp, minHeight = 48.dp) {
+            IconButton(onClick = { stepMonth(-1) }, enabled = pager.currentPage > 0, minWidth = 48.dp, minHeight = 48.dp) {
                 Icon(MiuixIcons.ChevronBackward, contentDescription = "上个月")
             }
-            IconButton(onClick = { monthKey = month.plusMonths(1).atDay(1).toEpochDay() }, minWidth = 48.dp, minHeight = 48.dp) {
+            IconButton(onClick = { stepMonth(1) }, enabled = pager.currentPage < pager.pageCount - 1, minWidth = 48.dp, minHeight = 48.dp) {
                 Icon(MiuixIcons.ChevronForward, contentDescription = "下个月")
             }
         }
-        Column(
-            Modifier.fillMaxWidth().draggable(
-                state = monthDragState,
-                orientation = Orientation.Horizontal,
-                onDragStarted = { monthDrag = 0f },
-                onDragStopped = {
-                    when {
-                        monthDrag <= -swipeThreshold -> monthKey = month.plusMonths(1).atDay(1).toEpochDay()
-                        monthDrag >= swipeThreshold -> monthKey = month.minusMonths(1).atDay(1).toEpochDay()
-                    }
-                    monthDrag = 0f
-                },
-            ),
-        ) {
-            Row(Modifier.fillMaxWidth()) {
-                WeekdayNames.forEach { label ->
-                    Text(
-                        text = label,
-                        modifier = Modifier.weight(1f).padding(vertical = 6.dp),
-                        textAlign = TextAlign.Center,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        style = MiuixTheme.textStyles.body2,
-                    )
-                }
+        Row(Modifier.fillMaxWidth()) {
+            WeekdayNames.forEach { label ->
+                Text(
+                    text = label,
+                    modifier = Modifier.weight(1f).padding(vertical = 6.dp),
+                    textAlign = TextAlign.Center,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    style = MiuixTheme.textStyles.body2,
+                )
             }
-            val leading = month.atDay(1).dayOfWeek.value % 7
-            val weekCount = (leading + month.lengthOfMonth() + 6) / 7
-            val lunar = remember(month) { monthLunarLabels(month) }
-            repeat(weekCount) { week ->
-                Row(Modifier.fillMaxWidth()) {
-                    repeat(7) { weekday ->
-                        val day = week * 7 + weekday - leading + 1
-                        if (day in 1..month.lengthOfMonth()) {
-                            val itemDate = month.atDay(day)
-                            CalendarDay(itemDate, lunar[day - 1], itemDate == date, itemDate == today) { selectDate(itemDate) }
-                        } else Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
+        }
+        HorizontalPager(
+            state = pager,
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+        ) { page ->
+            ScheduleMonthGrid(FirstPickerMonth.plusMonths(page.toLong()), date, today, onDateChange)
         }
         Card(modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) {
             ScheduleRow("时间", time?.formatTime() ?: "无", MiuixIcons.Stopwatch) { picker = TimePickerTarget.DUE }
@@ -189,11 +171,35 @@ internal fun TaskSchedulePicker(
                 picker = null
             },
             onConfirm = {
-                if (date == null) selectDate(LocalDate.now())
+                if (date == null) onDateChange(LocalDate.now())
                 if (currentTarget == TimePickerTarget.DUE) onTimeChange(it) else onReminderTimeChange(it)
                 picker = null
             },
         )
+    }
+}
+
+private fun pickerMonthPage(date: LocalDate): Int =
+    ChronoUnit.MONTHS.between(FirstPickerMonth, YearMonth.from(date)).coerceIn(0L, PickerMonthPages - 1L).toInt()
+
+@Composable
+private fun ScheduleMonthGrid(month: YearMonth, selectedDate: LocalDate?, today: LocalDate, onSelect: (LocalDate) -> Unit) {
+    val leading = month.atDay(1).dayOfWeek.value % 7
+    val days = month.lengthOfMonth()
+    val weekCount = (leading + days + 6) / 7
+    val lunar = remember(month) { monthLunarLabels(month) }
+    Column(Modifier.fillMaxWidth()) {
+        repeat(weekCount) { week ->
+            Row(Modifier.fillMaxWidth()) {
+                repeat(7) { weekday ->
+                    val day = week * 7 + weekday - leading + 1
+                    if (day in 1..days) {
+                        val date = month.atDay(day)
+                        CalendarDay(date, lunar[day - 1], date == selectedDate, date == today) { onSelect(date) }
+                    } else Spacer(Modifier.weight(1f))
+                }
+            }
+        }
     }
 }
 

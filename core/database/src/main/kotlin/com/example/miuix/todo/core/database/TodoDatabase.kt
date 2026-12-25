@@ -9,8 +9,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.miuix.todo.core.model.INBOX_LIST_ID
 
 @Database(
-    entities = [TaskEntity::class, TaskListEntity::class, CalendarEventEntity::class, TagEntity::class, HabitEntity::class, HabitLogEntity::class],
-    version = 4,
+    entities = [TaskEntity::class, TaskListEntity::class, CalendarEventEntity::class, TagEntity::class, HabitEntity::class, HabitLogEntity::class, HabitNoteEntity::class],
+    version = 6,
     exportSchema = true,
 )
 abstract class TodoDatabase : RoomDatabase() {
@@ -46,11 +46,34 @@ abstract class TodoDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE habits ADD COLUMN frequency TEXT NOT NULL DEFAULT 'DAYS'")
+                database.execSQL("ALTER TABLE habits ADD COLUMN weeklyTarget INTEGER NOT NULL DEFAULT 3")
+                database.execSQL("ALTER TABLE habits ADD COLUMN intervalDays INTEGER NOT NULL DEFAULT 2")
+                database.execSQL("ALTER TABLE habits ADD COLUMN dailyGoal INTEGER NOT NULL DEFAULT 1")
+                database.execSQL("ALTER TABLE habits ADD COLUMN startEpochDay INTEGER")
+                database.execSQL("ALTER TABLE habits ADD COLUMN durationDays INTEGER")
+                database.execSQL("ALTER TABLE habits ADD COLUMN reminderTimes TEXT NOT NULL DEFAULT ''")
+                database.execSQL("ALTER TABLE habit_logs ADD COLUMN count INTEGER NOT NULL DEFAULT 1")
+                database.execSQL("UPDATE habit_logs SET count = 0 WHERE completed = 0")
+            }
+        }
+
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "CREATE TABLE `habit_notes` (`id` TEXT NOT NULL, `habitId` TEXT NOT NULL, `epochDay` INTEGER NOT NULL, `text` TEXT NOT NULL, PRIMARY KEY(`id`))",
+                )
+                database.execSQL("CREATE INDEX `index_habit_notes_habitId_epochDay` ON `habit_notes` (`habitId`, `epochDay`)")
+            }
+        }
+
         fun create(context: Context): TodoDatabase = Room.databaseBuilder(
             context.applicationContext,
             TodoDatabase::class.java,
             "miuix-todo.db",
-        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
             .addCallback(object : Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {
                     db.seedDefaults()

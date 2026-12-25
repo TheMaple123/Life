@@ -17,10 +17,10 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 @Composable
 fun OtherScreen(
     onOpenStats: () -> Unit,
-    onOpenHabits: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val scrollBehavior = MiuixScrollBehavior()
-    Scaffold(topBar = { TodoTopAppBar(title = "其他", scrollBehavior = scrollBehavior) }) { padding ->
+    Scaffold(topBar = { TodoTopAppBar(title = "其他", scrollBehavior = scrollBehavior, startsWithSectionTitle = true) }) { padding ->
         LazyColumn(contentPadding = padding, modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)) {
             item {
                 SmallTitle("效率工具")
@@ -30,11 +30,12 @@ fun OtherScreen(
                         summary = "查看任务完成率、逾期情况和最近趋势",
                         onClick = onOpenStats,
                     )
-                    ArrowPreference(
-                        title = "习惯",
-                        summary = "管理每日习惯、连续天数和每周完成情况",
-                        onClick = onOpenHabits,
-                    )
+                }
+            }
+            item {
+                SmallTitle("应用")
+                Card(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+                    ArrowPreference(title = "设置", onClick = onOpenSettings)
                 }
             }
         }

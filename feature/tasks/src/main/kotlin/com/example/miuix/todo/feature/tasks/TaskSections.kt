@@ -12,16 +12,18 @@ internal enum class TaskView(val title: String) {
     LIST("清单"), TAG("标签"), COMPLETED("已完成"), ARCHIVED("已放弃"), REMINDERS("任务提醒"),
 }
 
+internal data class TaskListGroups(val main: List<Task>, val finished: List<Task>)
+
 /** All drawer counts and screen results are derived from the same task snapshot. */
-internal class TaskSections(tasks: List<Task>, today: LocalDate) {
-    private val active = tasks.filter { it.status == TaskStatus.ACTIVE }
-    private val completed = tasks.filter { it.status == TaskStatus.COMPLETED }
-    private val archived = tasks.filter { it.status == TaskStatus.ARCHIVED }
+internal class TaskSections(tasks: List<Task>, private val today: LocalDate) {
+    private val topLevelByStatus = tasks.filter { it.parentId == null }.partition { it.status == TaskStatus.ACTIVE }
+    private val active = topLevelByStatus.first
+    private val finished = topLevelByStatus.second
+    private val completed = finished.filter { it.status == TaskStatus.COMPLETED }
+    private val archived = finished.filter { it.status == TaskStatus.ARCHIVED }
     private val todayTasks = active.filter { OccurrenceCalculator.occursOn(it, today) }
-    private val nextDays = (1L..6).map(today::plusDays)
-    private val recent = active.filter { task ->
-        OccurrenceCalculator.occursOn(task, today) || nextDays.any { OccurrenceCalculator.occursOn(task, it) }
-    }
+    private val nextDays = (0L..6).map(today::plusDays)
+    private val recent = active.filter(::occursInNextSevenDays)
     private val byList = active.groupBy { it.listId }
     private val byTag = active.flatMap { task -> task.tagIds.map { it to task } }.groupBy({ it.first }, { it.second })
     private val reminders = active.filter { it.reminderAt != null }.sortedBy { it.reminderAt }
@@ -40,4 +42,26 @@ internal class TaskSections(tasks: List<Task>, today: LocalDate) {
 
     fun upcomingReminders(now: LocalDateTime): List<Task> =
         reminders.filter { it.reminderAt?.isBefore(now) == false }
+
+    fun groupsFor(view: TaskView, id: String?, query: String, upcomingReminders: List<Task> = emptyList()): TaskListGroups {
+        val mainTasks = if (view == TaskView.REMINDERS) upcomingReminders else tasksFor(view, id)
+        val finishedTasks = when (view) {
+            TaskView.ALL -> finished
+            TaskView.TODAY -> finished.filter { OccurrenceCalculator.occursOn(it, today) }
+            TaskView.NEXT_SEVEN_DAYS -> finished.filter(::occursInNextSevenDays)
+            TaskView.INBOX -> finished.filter { it.listId == INBOX_LIST_ID }
+            TaskView.LIST -> finished.filter { it.listId == id }
+            TaskView.TAG -> if (id == null) emptyList() else finished.filter { id in it.tagIds }
+            TaskView.COMPLETED, TaskView.ARCHIVED, TaskView.REMINDERS -> emptyList()
+        }
+        return TaskListGroups(mainTasks.matching(query), finishedTasks.matching(query))
+    }
+
+    private fun occursInNextSevenDays(task: Task): Boolean =
+        nextDays.any { OccurrenceCalculator.occursOn(task, it) }
+
+    private fun List<Task>.matching(query: String): List<Task> =
+        if (query.isEmpty()) this else filter {
+            it.title.contains(query, ignoreCase = true) || it.note.contains(query, ignoreCase = true)
+        }
 }

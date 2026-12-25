@@ -5,9 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -67,17 +65,16 @@ fun HomeScreen(
         floatingActionButton = { FloatingActionButton(onClick = onCreateTask) { Icon(Icons.Rounded.Add, "新建任务") } },
     ) { padding ->
         val current = overview
+        if (current == null) {
+            SectionTitle("正在加载任务…", Modifier.padding(padding).padding(horizontal = 12.dp), topPadding = 0.dp)
+            return@Scaffold
+        }
         LazyColumn(contentPadding = PaddingValues(bottom = 0.dp), modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection).padding(padding).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                    SummaryCard("今日完成", current?.let { "${it.completed}/${it.todayCount}" } ?: "—", "完成进度", Modifier.weight(1f))
-                    SummaryCard("待处理", current?.activeCount?.toString() ?: "—", "全部任务", Modifier.weight(1f))
+                    SummaryCard("今日完成", "${current.completed}/${current.todayCount}", "完成进度", Modifier.weight(1f))
+                    SummaryCard("待处理", current.activeCount.toString(), "全部任务", Modifier.weight(1f))
                 }
-            }
-            if (current == null) {
-                item { SectionTitle("正在加载任务…") }
-                return@LazyColumn
             }
             if (current.overdue > 0) {
                 item {
@@ -88,11 +85,11 @@ fun HomeScreen(
             }
             item { SectionTitle("今天") }
             items(current.todayTasks, key = { "today-${it.id}" }) { task ->
-                TaskRow(task.title, task.status == TaskStatus.COMPLETED, task.priority, task.dueDate?.toString(), onToggle = { scope.launch { val completing = task.status != TaskStatus.COMPLETED; repository.complete(task.id, completing); if (completing) reminderScheduler?.cancel(task.id) } }, onClick = { onEditTask(task.id) })
+                TaskRow(task.title, task.status, task.priority, task.dueDate?.toString(), onToggle = { scope.launch { val completing = task.status == TaskStatus.ACTIVE; repository.complete(task.id, completing); if (completing) reminderScheduler?.cancel(task.id) } }, onClick = { onEditTask(task.id) })
             }
             item { SectionTitle("即将到期") }
             items(current.upcomingTasks, key = { "upcoming-${it.id}" }) { task ->
-                TaskRow(task.title, false, task.priority, task.dueDate?.toString(), onToggle = { scope.launch { repository.complete(task.id, true); reminderScheduler?.cancel(task.id) } }, onClick = { onEditTask(task.id) })
+                TaskRow(task.title, task.status, task.priority, task.dueDate?.toString(), onToggle = { scope.launch { repository.complete(task.id, true); reminderScheduler?.cancel(task.id) } }, onClick = { onEditTask(task.id) })
             }
         }
     }
@@ -115,6 +112,7 @@ private fun List<Task>.toOverview(today: LocalDate): HomeOverview {
     var activeCount = 0
     var overdue = 0
     for (task in this) {
+        if (task.parentId != null) continue
         if (OccurrenceCalculator.occursOn(task, today)) {
             todayCount++
             if (task.status == TaskStatus.COMPLETED) completed++

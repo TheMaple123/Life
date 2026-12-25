@@ -4,6 +4,7 @@ data class ReminderSpec(
     val taskId: String,
     val title: String,
     val triggerAtMillis: Long,
+    val habitId: String? = null,
 )
 
 interface ReminderScheduler {

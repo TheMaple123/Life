@@ -61,7 +61,7 @@ fun EventEditorScreen(
             )
         },
     ) { padding ->
-        Column(modifier = Modifier.padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.padding(padding).padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             TextField(title, { title = it }, label = "事件标题", singleLine = true, modifier = Modifier.fillMaxWidth())
             TextField(dateText, { dateText = it }, label = "日期（YYYY-MM-DD）", singleLine = true, modifier = Modifier.fillMaxWidth())
             Card(modifier = Modifier.fillMaxWidth()) {

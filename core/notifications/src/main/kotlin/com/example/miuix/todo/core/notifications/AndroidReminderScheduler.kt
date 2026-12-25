@@ -27,7 +27,7 @@ class AndroidReminderScheduler(context: Context) : ReminderScheduler {
     }
 
     private fun setAlarm(spec: ReminderSpec) {
-        val operation = requireNotNull(pendingIntent(spec.taskId, spec.title, PendingIntent.FLAG_UPDATE_CURRENT))
+        val operation = requireNotNull(pendingIntent(spec.taskId, spec.title, PendingIntent.FLAG_UPDATE_CURRENT, spec.habitId))
         if (alarmManager.canScheduleExactAlarms()) {
             alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, spec.triggerAtMillis, operation)
         } else {
@@ -59,6 +59,20 @@ class AndroidReminderScheduler(context: Context) : ReminderScheduler {
         }
     }
 
+    suspend fun refreshHabit(habitId: String, loadReminder: suspend () -> ReminderSpec?) = withContext(Dispatchers.IO) {
+        alarmMutex.withLock {
+            val id = "habit:$habitId"
+            val reminder = loadReminder()
+            if (reminder != null && reminder.triggerAtMillis > System.currentTimeMillis()) {
+                setAlarm(reminder)
+                storeIds(currentIds() + id)
+            } else {
+                cancelAlarm(id)
+                storeIds(currentIds() - id)
+            }
+        }
+    }
+
     private fun cancelAlarm(taskId: String) {
         pendingIntent(taskId, "", PendingIntent.FLAG_NO_CREATE)?.let(alarmManager::cancel)
     }
@@ -69,12 +83,13 @@ class AndroidReminderScheduler(context: Context) : ReminderScheduler {
 
     private fun currentIds(): Set<String> = preferences.getStringSet(KEY_TASK_IDS, emptySet()).orEmpty()
 
-    private fun pendingIntent(taskId: String, title: String, mode: Int): PendingIntent? = PendingIntent.getBroadcast(
+    private fun pendingIntent(taskId: String, title: String, mode: Int, habitId: String? = null): PendingIntent? = PendingIntent.getBroadcast(
         appContext,
         taskId.hashCode(),
         Intent(appContext, TaskReminderReceiver::class.java)
             .putExtra(TaskReminderReceiver.EXTRA_TASK_ID, taskId)
-            .putExtra(TaskReminderReceiver.EXTRA_TITLE, title),
+            .putExtra(TaskReminderReceiver.EXTRA_TITLE, title)
+            .putExtra(TaskReminderReceiver.EXTRA_HABIT_ID, habitId),
         mode or PendingIntent.FLAG_IMMUTABLE,
     )
 

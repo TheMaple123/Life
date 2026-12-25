@@ -20,10 +20,13 @@ sealed interface TodoRoute : NavKey {
     data class EditEvent(val id: String? = null, val epochDay: Long? = null) : TodoRoute
 
     @Serializable
+    data class HabitDetail(val id: String) : TodoRoute
+
+    @Serializable
     data object Stats : TodoRoute
 
     @Serializable
-    data object Habits : TodoRoute
+    data object Settings : TodoRoute
 
     @Serializable
     data object About : TodoRoute

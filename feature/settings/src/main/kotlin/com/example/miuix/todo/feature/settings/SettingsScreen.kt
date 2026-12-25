@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.miuix.todo.core.domain.AppSettingsRepository
+import com.example.miuix.todo.core.designsystem.BackNavigationButton
 import com.example.miuix.todo.core.designsystem.TodoTopAppBar
 import com.example.miuix.todo.core.model.AppThemeMode
 import kotlinx.coroutines.launch
@@ -28,12 +29,20 @@ fun SettingsScreen(
     exactAlarmsGranted: Boolean,
     onRequestNotifications: () -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
+    onBack: () -> Unit,
     onOpenAbout: () -> Unit = {},
 ) {
     val settings by repository.settings.collectAsStateWithLifecycle(com.example.miuix.todo.core.model.AppSettings())
     val scope = rememberCoroutineScope()
     val scrollBehavior = MiuixScrollBehavior()
-    Scaffold(topBar = { TodoTopAppBar(title = "设置", scrollBehavior = scrollBehavior) }) { padding ->
+    Scaffold(topBar = {
+        TodoTopAppBar(
+            title = "设置",
+            navigationIcon = { BackNavigationButton(onBack) },
+            scrollBehavior = scrollBehavior,
+            startsWithSectionTitle = true,
+        )
+    }) { padding ->
         LazyColumn(contentPadding = padding, modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)) {
             item {
                 SmallTitle("外观")

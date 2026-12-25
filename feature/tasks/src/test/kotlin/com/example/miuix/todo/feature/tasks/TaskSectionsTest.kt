@@ -39,4 +39,53 @@ class TaskSectionsTest {
         assertEquals(listOf(completed), sections.tasksFor(TaskView.COMPLETED))
         assertEquals(listOf(listTask, later), sections.upcomingReminders(now))
     }
+
+    @Test
+    fun subtasksNeverAppearAsStandaloneTasksInSectionsOrSearch() {
+        val now = today.atTime(12, 0)
+        val parent = Task(id = "parent", listId = INBOX_LIST_ID, title = "Parent", dueDate = today)
+        val child = parent.copy(
+            id = "child", parentId = parent.id, title = "Child", note = "child note",
+            tagIds = setOf("work"), reminderAt = now.plusMinutes(5),
+        )
+        val completedChild = child.copy(id = "completedChild", status = TaskStatus.COMPLETED)
+        val archivedChild = child.copy(id = "archivedChild", status = TaskStatus.ARCHIVED)
+        val completedParent = parent.copy(id = "completedParent", title = "Completed parent", status = TaskStatus.COMPLETED)
+        val sections = TaskSections(listOf(parent, child, completedChild, archivedChild, completedParent), today)
+
+        for (view in listOf(TaskView.ALL, TaskView.TODAY, TaskView.NEXT_SEVEN_DAYS, TaskView.INBOX, TaskView.LIST)) {
+            assertEquals(view.name, listOf(parent), sections.tasksFor(view, INBOX_LIST_ID))
+        }
+        assertEquals(emptyList<Task>(), sections.tasksFor(TaskView.TAG, "work"))
+        assertEquals(listOf(completedParent), sections.tasksFor(TaskView.COMPLETED))
+        assertEquals(emptyList<Task>(), sections.tasksFor(TaskView.ARCHIVED))
+        assertEquals(emptyList<Task>(), sections.upcomingReminders(now))
+        assertEquals(TaskListGroups(emptyList(), emptyList()), sections.groupsFor(TaskView.ALL, null, "child"))
+        assertEquals(
+            TaskListGroups(emptyList(), listOf(completedParent)),
+            sections.groupsFor(TaskView.ALL, null, "completed parent"),
+        )
+    }
+
+    @Test
+    fun finishedGroupKeepsBothStatusesAndRespectsTheCurrentFilterAndSearch() {
+        val active = Task(id = "active", listId = INBOX_LIST_ID, title = "Weekly review", dueDate = today)
+        val completed = active.copy(id = "completed", tagIds = setOf("work"), status = TaskStatus.COMPLETED)
+        val archived = active.copy(
+            id = "archived", listId = "personal", title = "Planning", note = "Review notes",
+            status = TaskStatus.ARCHIVED, dueDate = today.plusDays(6),
+        )
+        val outside = completed.copy(id = "outside", dueDate = today.plusDays(7))
+        val sections = TaskSections(listOf(archived, active, completed, outside), today)
+
+        assertEquals(TaskListGroups(listOf(active), listOf(archived, completed, outside)), sections.groupsFor(TaskView.ALL, null, ""))
+        assertEquals(listOf(completed), sections.groupsFor(TaskView.TODAY, null, "").finished)
+        assertEquals(listOf(archived, completed), sections.groupsFor(TaskView.NEXT_SEVEN_DAYS, null, "").finished)
+        assertEquals(listOf(completed, outside), sections.groupsFor(TaskView.INBOX, null, "").finished)
+        assertEquals(listOf(completed, outside), sections.groupsFor(TaskView.TAG, "work", "").finished)
+        assertEquals(TaskListGroups(emptyList(), listOf(archived)), sections.groupsFor(TaskView.LIST, "personal", "review"))
+        assertEquals(TaskListGroups(listOf(archived), emptyList()), sections.groupsFor(TaskView.ARCHIVED, null, ""))
+        assertEquals(TaskListGroups(listOf(completed, outside), emptyList()), sections.groupsFor(TaskView.COMPLETED, null, ""))
+        assertEquals(TaskListGroups(emptyList(), emptyList()), sections.groupsFor(TaskView.REMINDERS, null, "review"))
+    }
 }
