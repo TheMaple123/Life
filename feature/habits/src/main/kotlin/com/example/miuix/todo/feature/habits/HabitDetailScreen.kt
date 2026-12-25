@@ -20,10 +20,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +92,8 @@ fun HabitDetailScreen(
     var savingNote by remember { mutableStateOf(false) }
     var noteError by rememberSaveable { mutableStateOf(false) }
     var changingDay by remember { mutableStateOf<LocalDate?>(null) }
+    var selectedCheckInDay by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showAllMonthNotes by rememberSaveable(habitId) { mutableStateOf(false) }
     var checkInError by remember { mutableStateOf(false) }
     val lastPage = ChronoUnit.MONTHS.between(DetailFirstMonth, YearMonth.from(today))
         .coerceIn(0, (DetailMonthCount - 1).toLong()).toInt()
@@ -100,6 +102,7 @@ fun HabitDetailScreen(
         pageCount = { lastPage + 1 },
     )
     val month = DetailFirstMonth.plusMonths(pager.currentPage.toLong())
+    LaunchedEffect(month) { showAllMonthNotes = false }
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
@@ -143,22 +146,10 @@ fun HabitDetailScreen(
                                     today = today,
                                     completedDates = remember(logs) { logs.filter { it.completed }.map { it.date }.toSet() },
                                     changingDay = changingDay,
-                                    onToggle = { date ->
+                                    onSelectDay = { date ->
                                         if (changingDay == null) {
                                             checkInError = false
-                                            changingDay = date
-                                            val checked = logs.any { it.date == date && it.completed }
-                                            scope.launch {
-                                                try {
-                                                    repository.setProgress(habit.id, date, if (checked) 0 else habit.dailyGoal, !checked)
-                                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                                    throw cancelled
-                                                } catch (_: Exception) {
-                                                    checkInError = true
-                                                } finally {
-                                                    changingDay = null
-                                                }
-                                            }
+                                            selectedCheckInDay = date.toEpochDay()
                                         }
                                     },
                                 )
@@ -172,14 +163,22 @@ fun HabitDetailScreen(
                         Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
                             Text("${detailMonthTitle(month, today)}打卡日志", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MiuixTheme.textStyles.title3)
                             val monthNotes = remember(notes, month) { notes.filter { YearMonth.from(it.date) == month } }
+                            val visibleNotes = if (showAllMonthNotes) monthNotes else monthNotes.take(3)
                             if (monthNotes.isEmpty()) {
                                 Text("本月还没有日志", Modifier.padding(horizontal = 16.dp, vertical = 12.dp), color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                             } else {
-                                monthNotes.forEach { note ->
+                                visibleNotes.forEach { note ->
                                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text("${note.date.monthValue}月${note.date.dayOfMonth}日  周${DetailWeekdays[note.date.dayOfWeek.value % 7]}", color = MiuixTheme.colorScheme.onSurfaceVariantSummary, style = MiuixTheme.textStyles.body2)
                                         Text(note.text)
                                     }
+                                }
+                                if (monthNotes.size > 3) {
+                                    TextButton(
+                                        text = if (showAllMonthNotes) "收起" else "更多（${monthNotes.size - 3}）",
+                                        onClick = { showAllMonthNotes = !showAllMonthNotes },
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                    )
                                 }
                             }
                             TextButton("新建", onClick = {
@@ -212,6 +211,65 @@ fun HabitDetailScreen(
                 }
                 item {
                     TextButton("删除习惯", onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth())
+                }
+            }
+            selectedCheckInDay?.let { epochDay ->
+                val date = LocalDate.ofEpochDay(epochDay)
+                val isCompleted = logs.any { it.date == date && it.completed }
+                WindowDialog(
+                    show = true,
+                    title = "${date.monthValue}月${date.dayOfMonth}日",
+                    onDismissRequest = { if (changingDay == null) selectedCheckInDay = null },
+                ) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "当前状态：${if (isCompleted) "已完成" else "未完成"}",
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            TextButton(
+                                text = "未完成",
+                                enabled = changingDay == null,
+                                onClick = {
+                                    changingDay = date
+                                    scope.launch {
+                                        try {
+                                            repository.setProgress(habit.id, date, 0, false)
+                                            selectedCheckInDay = null
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            checkInError = true
+                                        } finally {
+                                            changingDay = null
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                text = "已完成",
+                                enabled = changingDay == null,
+                                onClick = {
+                                    changingDay = date
+                                    scope.launch {
+                                        try {
+                                            repository.setProgress(habit.id, date, habit.dailyGoal, true)
+                                            selectedCheckInDay = null
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            checkInError = true
+                                        } finally {
+                                            changingDay = null
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.textButtonColorsPrimary(),
+                            )
+                        }
+                    }
                 }
             }
             if (showNewNote) {
@@ -263,7 +321,7 @@ private fun detailMonthTitle(month: YearMonth, today: LocalDate): String =
     if (month.year == today.year) "${month.monthValue}月" else "${month.monthValue}月 ${month.year}"
 
 @Composable
-private fun DetailMonthGrid(month: YearMonth, today: LocalDate, completedDates: Set<LocalDate>, changingDay: LocalDate?, onToggle: (LocalDate) -> Unit) {
+private fun DetailMonthGrid(month: YearMonth, today: LocalDate, completedDates: Set<LocalDate>, changingDay: LocalDate?, onSelectDay: (LocalDate) -> Unit) {
     val firstCell = month.atDay(1).minusDays((month.atDay(1).dayOfWeek.value % 7).toLong())
     val colors = MiuixTheme.colorScheme
     Column(Modifier.fillMaxWidth()) {
@@ -278,9 +336,9 @@ private fun DetailMonthGrid(month: YearMonth, today: LocalDate, completedDates: 
                         Box(Modifier.weight(1f).aspectRatio(1f))
                         return@day
                     }
-                    Box(Modifier.weight(1f).aspectRatio(1f).padding(3.dp).clip(CircleShape)
+                    Box(Modifier.weight(1f).aspectRatio(1f).padding(3.dp).clip(RoundedCornerShape(8.dp))
                         .background(if (completed) colors.primary else colors.secondaryContainer)
-                        .toggleable(value = completed, enabled = eligible && changingDay == null, role = Role.Checkbox, onValueChange = { onToggle(date) })
+                        .clickable(enabled = eligible && changingDay == null, onClickLabel = "选择完成状态", onClick = { onSelectDay(date) })
                         .semantics { contentDescription = "${date.year}年${date.monthValue}月${date.dayOfMonth}日" + if (completed) "，已打卡" else "，未打卡" },
                         contentAlignment = Alignment.Center) {
                         Text(date.dayOfMonth.toString(), textAlign = TextAlign.Center,
