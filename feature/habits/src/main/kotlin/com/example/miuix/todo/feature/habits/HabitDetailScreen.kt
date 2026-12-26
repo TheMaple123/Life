@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -144,6 +145,7 @@ fun HabitDetailScreen(
                                 DetailMonthGrid(
                                     month = DetailFirstMonth.plusMonths(page.toLong()),
                                     today = today,
+                                    startDate = habit.startDate,
                                     completedDates = remember(logs) { logs.filter { it.completed }.map { it.date }.toSet() },
                                     changingDay = changingDay,
                                     onSelectDay = { date ->
@@ -321,7 +323,14 @@ private fun detailMonthTitle(month: YearMonth, today: LocalDate): String =
     if (month.year == today.year) "${month.monthValue}月" else "${month.monthValue}月 ${month.year}"
 
 @Composable
-private fun DetailMonthGrid(month: YearMonth, today: LocalDate, completedDates: Set<LocalDate>, changingDay: LocalDate?, onSelectDay: (LocalDate) -> Unit) {
+private fun DetailMonthGrid(
+    month: YearMonth,
+    today: LocalDate,
+    startDate: LocalDate,
+    completedDates: Set<LocalDate>,
+    changingDay: LocalDate?,
+    onSelectDay: (LocalDate) -> Unit,
+) {
     val firstCell = month.atDay(1).minusDays((month.atDay(1).dayOfWeek.value % 7).toLong())
     val colors = MiuixTheme.colorScheme
     Column(Modifier.fillMaxWidth()) {
@@ -331,18 +340,32 @@ private fun DetailMonthGrid(month: YearMonth, today: LocalDate, completedDates: 
                     val date = firstCell.plusDays((week * 7 + weekday).toLong())
                     val completed = date in completedDates
                     val inMonth = YearMonth.from(date) == month
-                    val eligible = inMonth && date <= today
+                    val eligible = inMonth && date >= startDate && date <= today
                     if (!inMonth) {
                         Box(Modifier.weight(1f).aspectRatio(1f))
                         return@day
                     }
                     Box(Modifier.weight(1f).aspectRatio(1f).padding(3.dp).clip(RoundedCornerShape(8.dp))
-                        .background(if (completed) colors.primary else colors.secondaryContainer)
+                        .background(
+                            when {
+                                !eligible -> Color.Transparent
+                                completed -> colors.primary
+                                else -> colors.secondaryContainer
+                            },
+                        )
                         .clickable(enabled = eligible && changingDay == null, onClickLabel = "选择完成状态", onClick = { onSelectDay(date) })
-                        .semantics { contentDescription = "${date.year}年${date.monthValue}月${date.dayOfMonth}日" + if (completed) "，已打卡" else "，未打卡" },
+                        .semantics {
+                            val status = when {
+                                date < startDate -> "，尚未开始"
+                                date > today -> "，未来日期"
+                                completed -> "，已完成"
+                                else -> "，未完成"
+                            }
+                            contentDescription = "${date.year}年${date.monthValue}月${date.dayOfMonth}日$status"
+                        },
                         contentAlignment = Alignment.Center) {
                         Text(date.dayOfMonth.toString(), textAlign = TextAlign.Center,
-                            color = if (completed) colors.onPrimary else if (!eligible) colors.disabledOnSurface else colors.onSurface)
+                            color = if (eligible && completed) colors.onPrimary else if (!eligible) colors.disabledOnSurface else colors.onSurface)
                     }
                 }
             }
