@@ -1,13 +1,21 @@
 package com.example.miuix.todo.core.designsystem
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
@@ -17,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -25,25 +34,30 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.ResolvedTextDirection
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.miuix.todo.core.model.Task
 import com.example.miuix.todo.core.model.TaskPriority
 import com.example.miuix.todo.core.model.TaskStatus
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.CheckboxDefaults
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitleDefaults
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.TopAppBarDefaults
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Alarm
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 object TodoPageSpacing {
     val TitleToFirstItem = 18.dp
@@ -124,12 +138,13 @@ fun SummaryCard(title: String, value: String, summary: String, modifier: Modifie
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TaskRow(
-    title: String,
-    status: TaskStatus,
-    priority: TaskPriority,
-    dueText: String?,
+    task: Task,
+    listName: String,
+    children: List<Task> = emptyList(),
+    today: LocalDate = LocalDate.now(),
     onToggle: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -137,6 +152,7 @@ fun TaskRow(
     accentCompletedCheckbox: Boolean = false,
 ) {
     val colors = MiuixTheme.colorScheme
+    val status = task.status
     val inactive = status != TaskStatus.ACTIVE
     val useAccent = status == TaskStatus.COMPLETED && accentCompletedCheckbox
     val checkboxState = when (status) {
@@ -155,7 +171,7 @@ fun TaskRow(
                         checkedForegroundColor = if (useAccent) colors.onPrimary else colors.surfaceContainer,
                     ),
                     modifier = Modifier.semantics {
-                        contentDescription = title
+                        contentDescription = task.title
                         stateDescription = when (status) {
                             TaskStatus.ACTIVE -> "未完成"
                             TaskStatus.COMPLETED -> "已完成"
@@ -164,29 +180,98 @@ fun TaskRow(
                     },
                 )
             },
-            endActions = {
-                if (priority != TaskPriority.NONE) {
-                    Text(
-                        text = when (priority) {
-                            TaskPriority.LOW -> "低"
-                            TaskPriority.MEDIUM -> "中"
-                            TaskPriority.HIGH -> "高"
-                            TaskPriority.NONE -> ""
-                        },
-                        fontSize = 12.sp,
-                        color = if (inactive) colors.onSurfaceVariantSummary else colors.primary,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                }
-            },
         ) {
-            TaskRowTitle(title, inactive, completionProgress)
-            Text(
-                text = dueText ?: "无截止日期",
-                fontSize = MiuixTheme.textStyles.body2.fontSize,
-                color = colors.onSurfaceVariantSummary,
-            )
+            TaskRowTitle(task.title, inactive, completionProgress)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                FlowRow(
+                    modifier = Modifier.weight(1f).alignByBaseline(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    val priority = when (task.priority) {
+                        TaskPriority.NONE -> null
+                        TaskPriority.LOW -> "!" to "低"
+                        TaskPriority.MEDIUM -> "!!" to "中"
+                        TaskPriority.HIGH -> "!!!" to "高"
+                    }
+                    priority?.let { (marks, label) ->
+                        Text(
+                            marks,
+                            modifier = Modifier.alignByBaseline().semantics { contentDescription = "优先级$label" },
+                            style = MiuixTheme.textStyles.body2,
+                            fontWeight = FontWeight.Bold,
+                            color = if (inactive) colors.onSurfaceVariantSummary else colors.primary,
+                        )
+                    }
+                    TaskMetadataText(taskDueLabel(task, today), Modifier.alignByBaseline())
+                    task.reminderAt?.let { reminder ->
+                        Icon(
+                            MiuixIcons.Alarm,
+                            contentDescription = "提醒 ${reminder.format(TaskReminderDescriptionFormat)}",
+                            modifier = Modifier.alignBy { (it.measuredHeight * 0.8f).toInt() }.size(14.dp),
+                            tint = colors.onSurfaceVariantSummary,
+                        )
+                    }
+                    if (children.isNotEmpty()) {
+                        Row(modifier = Modifier.alignByBaseline()) {
+                            SubtaskIcon(colors.onSurfaceVariantSummary, Modifier.alignBy { (it.measuredHeight * 0.8f).toInt() })
+                            Spacer(Modifier.width(3.dp))
+                            val active = children.count { it.status == TaskStatus.ACTIVE }
+                            TaskMetadataText("$active/${children.size}", Modifier.alignByBaseline())
+                        }
+                    }
+                }
+                Text(
+                    listName,
+                    modifier = Modifier.alignByBaseline().padding(start = 8.dp).widthIn(max = 96.dp),
+                    color = colors.onSurfaceVariantSummary,
+                    style = MiuixTheme.textStyles.body2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
+    }
+}
+
+private val TaskDateFormat = DateTimeFormatter.ofPattern("yyyy年M月d日")
+private val TaskTimeFormat = DateTimeFormatter.ofPattern("HH:mm")
+private val TaskShortDateFormat = DateTimeFormatter.ofPattern("M月d日")
+private val TaskReminderDescriptionFormat = DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm")
+
+private fun formatTaskDate(date: LocalDate, today: LocalDate): String =
+    date.format(if (date.year == today.year) TaskShortDateFormat else TaskDateFormat)
+
+private fun taskDueLabel(task: Task, today: LocalDate): String {
+    val date = task.dueDate ?: task.dueTime?.toLocalDate() ?: return "无截止日期"
+    val relative = when (ChronoUnit.DAYS.between(today, date)) {
+        -2L -> "前天"
+        -1L -> "昨天"
+        0L -> "今天"
+        1L -> "明天"
+        2L -> "后天"
+        else -> null
+    }
+    val dateText = listOfNotNull(relative, formatTaskDate(date, today)).joinToString(" ")
+    val time = task.dueTime?.format(TaskTimeFormat)
+    return listOfNotNull(dateText, time).joinToString(" ")
+}
+
+@Composable
+private fun TaskMetadataText(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier = modifier, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+}
+
+@Composable
+private fun SubtaskIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(14.dp).semantics { contentDescription = "子待办" }) {
+        val stroke = 1.5.dp.toPx()
+        val x = size.width * 0.22f
+        drawLine(color, Offset(x, size.height * 0.18f), Offset(x, size.height * 0.75f), stroke, cap = StrokeCap.Round)
+        drawLine(color, Offset(x, size.height * 0.38f), Offset(size.width * 0.67f, size.height * 0.38f), stroke, cap = StrokeCap.Round)
+        drawLine(color, Offset(x, size.height * 0.75f), Offset(size.width * 0.67f, size.height * 0.75f), stroke, cap = StrokeCap.Round)
+        drawCircle(color, radius = stroke * 0.75f, center = Offset(size.width * 0.82f, size.height * 0.38f))
+        drawCircle(color, radius = stroke * 0.75f, center = Offset(size.width * 0.82f, size.height * 0.75f))
     }
 }
 

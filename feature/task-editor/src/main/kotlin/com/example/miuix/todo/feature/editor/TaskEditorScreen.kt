@@ -1,11 +1,17 @@
 package com.example.miuix.todo.feature.editor
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
@@ -21,10 +27,14 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.miuix.todo.core.domain.ReminderScheduler
 import com.example.miuix.todo.core.domain.ReminderSpec
 import com.example.miuix.todo.core.domain.TaskRepository
@@ -46,6 +56,9 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.DropdownEntry
+import top.yukonga.miuix.kmp.basic.DropdownItem
+import top.yukonga.miuix.kmp.menu.OverlayIconDropdownMenu
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
@@ -60,6 +73,7 @@ import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.icon.extended.Ok
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
+import top.yukonga.miuix.kmp.window.WindowDialog
 
 private val RepeatRules = listOf(null, "DAILY", "WEEKLY")
 
@@ -147,9 +161,12 @@ private fun TaskEditor(
     var selectedListId by rememberSaveable(taskId, initialListId) { mutableStateOf(initialListId ?: INBOX_LIST_ID) }
     var subtaskDraft by rememberSaveable(taskId) { mutableStateOf("") }
     var scheduleExpanded by rememberSaveable(taskId) { mutableStateOf(false) }
+    var showScheduleDialog by rememberSaveable(taskId) { mutableStateOf(false) }
     var newSubtaskTitles by rememberSaveable(taskId) { mutableStateOf(arrayListOf<String>()) }
     var saving by remember(taskId) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    var leaving by remember(taskId) { mutableStateOf(false) }
 
     LaunchedEffect(existing?.id) {
         val task = existing ?: return@LaunchedEffect
@@ -166,16 +183,49 @@ private fun TaskEditor(
         initialized = true
     }
 
-    val canSave = title.isNotBlank() && !saving && (taskId == null || initialized)
+    val loadedTask = existing
+    val editQueue = if (taskId != null && loadedTask != null) {
+        viewModel<TaskEditQueue>(
+            key = "task-editor-$taskId",
+            factory = object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                    TaskEditQueue(repository, reminderScheduler, loadedTask) as T
+            },
+        )
+    } else null
+    fun updateSchedule() {
+        val date = dueEpochDay?.let(LocalDate::ofEpochDay)
+        val time = dueSecondOfDay?.let { LocalTime.ofSecondOfDay(it.toLong()) }
+        val reminder = reminderSecondOfDay?.let { LocalTime.ofSecondOfDay(it.toLong()) }
+        val repeat = RepeatRules[repeatIndex]
+        editQueue?.update {
+            it.copy(
+                dueDate = date,
+                dueTime = time?.let { value -> date?.atTime(value) },
+                reminderAt = reminder?.let { value -> date?.atTime(value) },
+                repeatRule = repeat,
+            )
+        }
+    }
+    fun finishEditing() {
+        val queue = editQueue
+        if (leaving) return
+        leaving = true
+        if (queue == null) onDone() else queue.afterPending { onDone() }
+    }
+    BackHandler(enabled = sheetVisible == null && taskId != null) { finishEditing() }
+
+    val canEdit = taskId == null || (initialized && editQueue != null && !leaving)
+    val canSave = title.isNotBlank() && !saving && canEdit
 
     fun saveTask() {
-        if (title.isBlank() || saving || (taskId != null && !initialized)) return
+        if (taskId != null || title.isBlank() || saving) return
         val dueTime = selectedTime?.let { selectedDate?.atTime(it) }
         val reminderAt = selectedReminderTime?.let { selectedDate?.atTime(it) }
         val listId = if (observedLists?.none { it.id == selectedListId } == true) INBOX_LIST_ID else selectedListId
-        val savedTask = existing ?: Task(listId = listId, title = title.trim())
-        val task = savedTask.copy(
-            title = title.trim(), note = note.trim(), dueDate = selectedDate,
+        val task = Task(listId = listId, title = title.trim()).copy(
+            listId = listId, title = title.trim(), note = note.trim(), dueDate = selectedDate,
             priority = TaskPriority.entries[priorityIndex],
             repeatRule = RepeatRules[repeatIndex],
             reminderAt = reminderAt,
@@ -186,7 +236,7 @@ private fun TaskEditor(
         saving = true
         scope.launch {
             try {
-                if (taskId == null) repository.create(task) else repository.update(task)
+                repository.create(task)
                 subtasks.forEach { childTitle ->
                     repository.create(Task(listId = task.listId, parentId = task.id, title = childTitle, dueDate = task.dueDate))
                 }
@@ -207,14 +257,31 @@ private fun TaskEditor(
     val form: @Composable (Modifier, PaddingValues) -> Unit = { modifier, padding ->
         LazyColumn(modifier = modifier, contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                TextField(value = title, onValueChange = { title = it }, label = "任务标题", singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
-            }
-            item {
-                TextField(value = note, onValueChange = { note = it }, label = "备注", modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    TextField(
+                        value = title,
+                        onValueChange = { value ->
+                            title = value
+                            if (value.isNotBlank()) editQueue?.update { it.copy(title = value.trim()) }
+                        },
+                        label = "任务标题", singleLine = true, enabled = canEdit, modifier = Modifier.fillMaxWidth(),
+                    )
+                    TextField(
+                        value = note,
+                        onValueChange = { value ->
+                            note = value
+                            editQueue?.update { it.copy(note = value.trim()) }
+                        },
+                        label = "备注", enabled = canEdit, modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
             item {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                    Card {
+                    val dateRow: @Composable () -> Unit = {
                         BasicComponent(
                             title = "日期",
                             summary = buildString {
@@ -230,10 +297,17 @@ private fun TaskEditor(
                                     tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
                                 )
                             },
-                            onClick = { scheduleExpanded = !scheduleExpanded },
+                            onClick = if (canEdit) ({
+                                if (sheetVisible != null) {
+                                    focusManager.clearFocus()
+                                    showScheduleDialog = true
+                                } else {
+                                    scheduleExpanded = !scheduleExpanded
+                                }
+                            }) else null,
                         )
                     }
-                    if (scheduleExpanded) {
+                    val datePicker: @Composable () -> Unit = {
                         TaskSchedulePicker(
                             date = selectedDate,
                             time = selectedTime,
@@ -245,35 +319,57 @@ private fun TaskEditor(
                                     dueSecondOfDay = null
                                     reminderSecondOfDay = null
                                 }
+                                updateSchedule()
                             },
-                            onTimeChange = { dueSecondOfDay = it?.toSecondOfDay() },
-                            onReminderTimeChange = { reminderSecondOfDay = it?.toSecondOfDay() },
-                            onRepeatChange = { repeatIndex = it },
+                            onTimeChange = {
+                                dueSecondOfDay = it?.toSecondOfDay()
+                                updateSchedule()
+                            },
+                            onReminderTimeChange = {
+                                reminderSecondOfDay = it?.toSecondOfDay()
+                                updateSchedule()
+                            },
+                            onRepeatChange = {
+                                repeatIndex = it
+                                updateSchedule()
+                            },
                             modifier = Modifier.padding(top = 8.dp),
                         )
                     }
+                    Card { dateRow() }
+                    if (sheetVisible == null && scheduleExpanded && canEdit) datePicker()
                 }
             }
             item {
-                SmallTitle("任务属性")
+                if (sheetVisible == null) SmallTitle("任务属性")
                 Card(modifier = Modifier.padding(horizontal = 12.dp)) {
                     OverlayDropdownPreference(
                         title = "清单",
+                        enabled = canEdit,
                         items = lists.map(TaskList::name),
                         selectedIndex = lists.indexOfFirst { it.id == selectedListId }.coerceAtLeast(0),
-                        onSelectedIndexChange = { index -> lists.getOrNull(index)?.let { selectedListId = it.id } },
+                        onSelectedIndexChange = { index ->
+                            lists.getOrNull(index)?.let { list ->
+                                selectedListId = list.id
+                                editQueue?.update { it.copy(listId = list.id) }
+                            }
+                        },
                     )
                     OverlayDropdownPreference(
                         title = "优先级",
+                        enabled = canEdit,
                         items = listOf("无", "低", "中", "高"),
                         selectedIndex = priorityIndex,
-                        onSelectedIndexChange = { priorityIndex = it },
+                        onSelectedIndexChange = { index ->
+                            priorityIndex = index
+                            editQueue?.update { it.copy(priority = TaskPriority.entries[index]) }
+                        },
                     )
                     val keepMultipleTags = selectedTagIds.size > 1
                     val tagOptions = buildList {
                         if (keepMultipleTags) add("保留现有的 ${selectedTagIds.size} 个标签")
                         add("无标签")
-                        addAll(tags.map { "#${it.name}" })
+                        addAll(tags.map { it.name })
                     }
                     val selectedTagIndex = when {
                         keepMultipleTags -> 0
@@ -282,6 +378,7 @@ private fun TaskEditor(
                     }
                     OverlayDropdownPreference(
                         title = "标签",
+                        enabled = canEdit,
                         items = tagOptions,
                         selectedIndex = selectedTagIndex,
                         onSelectedIndexChange = { index ->
@@ -290,15 +387,25 @@ private fun TaskEditor(
                                 index == if (keepMultipleTags) 1 else 0 -> selectedTagIds = emptySet()
                                 else -> tags.getOrNull(index - if (keepMultipleTags) 2 else 1)?.let { tag -> selectedTagIds = setOf(tag.id) }
                             }
+                            val ids = selectedTagIds
+                            editQueue?.update { it.copy(tagIds = ids) }
                         },
                     )
                 }
             }
             item {
-                SmallTitle("子任务")
+                if (sheetVisible == null) SmallTitle("子任务")
                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     childTasks.forEach { child ->
-                        val openChild = { onEditSubtask(child.id) }
+                        val openChild = {
+                            if (!leaving) {
+                                leaving = true
+                                editQueue?.afterPending {
+                                    onEditSubtask(child.id)
+                                    leaving = false
+                                }
+                            }
+                        }
                         val toggleChild: () -> Unit = {
                             scope.launch {
                                 val completed = child.status == TaskStatus.ACTIVE
@@ -315,28 +422,30 @@ private fun TaskEditor(
                             }
                         }
                         TaskRow(
-                            title = child.title,
-                            status = child.status,
-                            priority = child.priority,
-                            dueText = child.dueDate?.toString(),
+                            task = child,
+                            listName = lists.firstOrNull { it.id == child.listId }?.name.orEmpty(),
                             onToggle = toggleChild,
                             onClick = openChild,
                         )
                     }
                     newSubtaskTitles.forEach { child ->
                         TaskRow(
-                            title = child, status = TaskStatus.ACTIVE, priority = TaskPriority.NONE, dueText = selectedDate?.toString(),
+                            task = Task(listId = selectedListId, title = child, dueDate = selectedDate),
+                            listName = lists.firstOrNull { it.id == selectedListId }?.name.orEmpty(),
                             onToggle = {}, onClick = {},
                         )
                     }
                     Card {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-                            TextField(value = subtaskDraft, onValueChange = { subtaskDraft = it }, label = "添加子任务", singleLine = true, modifier = Modifier.weight(1f))
+                            TextField(value = subtaskDraft, onValueChange = { subtaskDraft = it }, label = "添加子任务", singleLine = true, enabled = canEdit, modifier = Modifier.weight(1f))
                             TextButton(
                                 text = "添加",
+                                enabled = canEdit,
                                 onClick = {
                                     if (subtaskDraft.isNotBlank()) {
-                                        newSubtaskTitles = ArrayList(newSubtaskTitles + subtaskDraft.trim())
+                                        val childTitle = subtaskDraft.trim()
+                                        if (taskId != null) editQueue?.addChild(childTitle)
+                                        else newSubtaskTitles = ArrayList(newSubtaskTitles + childTitle)
                                         subtaskDraft = ""
                                     }
                                 },
@@ -345,38 +454,16 @@ private fun TaskEditor(
                     }
                 }
             }
-            if (sheetVisible == null) item {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    val loadedTask = existing
-                    if (loadedTask != null && loadedTask.status != TaskStatus.ARCHIVED) {
-                        TextButton(
-                            text = "放弃",
-                            onClick = {
-                                scope.launch {
-                                    repository.archive(loadedTask.id)
-                                    reminderScheduler.cancel(loadedTask.id)
-                                    childTasks.forEach { reminderScheduler.cancel(it.id) }
-                                    onDone()
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    if (loadedTask != null) {
-                        TextButton(
-                            text = "删除",
-                            onClick = { showDeleteDialog = true },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    TextButton(text = "取消", onClick = onDone, modifier = Modifier.weight(1f))
-                    TextButton(
-                        text = "保存",
-                        enabled = canSave,
-                        onClick = { latestSave() },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
-                    )
+            if (sheetVisible == null && taskId == null) item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TextButton("取消", onClick = onDone, modifier = Modifier.weight(1f))
+                    TextButton("保存", onClick = { latestSave() }, enabled = canSave, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
+                }
+            }
+            if (editQueue?.failed == true) item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("保存失败，请重试", color = MiuixTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                    TextButton("重试", onClick = { editQueue.retry() })
                 }
             }
         }
@@ -385,6 +472,7 @@ private fun TaskEditor(
         OverlayBottomSheet(
             show = sheetVisible,
             title = "新建任务",
+            backgroundColor = MiuixTheme.colorScheme.surface,
             startAction = {
                 IconButton(onClick = onDone, enabled = !saving && sheetVisible, minWidth = 48.dp, minHeight = 48.dp) {
                     Icon(MiuixIcons.Close, contentDescription = "取消")
@@ -392,16 +480,15 @@ private fun TaskEditor(
             },
             endAction = {
                 val enabled = canSave && sheetVisible
-                val colors = MiuixTheme.colorScheme
                 IconButton(onClick = { latestSave() }, enabled = enabled, minWidth = 48.dp, minHeight = 48.dp) {
-                    Icon(MiuixIcons.Ok, contentDescription = "保存", tint = if (enabled) colors.primary else colors.disabledOnSurface)
+                    Icon(MiuixIcons.Ok, contentDescription = "保存")
                 }
             },
             allowDismiss = !saving,
             onDismissRequest = onDone,
             onDismissFinished = onSheetDismissFinished,
         ) {
-            BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding()) {
+            BoxWithConstraints(Modifier.fillMaxWidth().imePadding().navigationBarsPadding()) {
                 form(Modifier.fillMaxWidth().heightIn(max = maxHeight * 0.88f), PaddingValues(vertical = 12.dp))
             }
         }
@@ -410,10 +497,68 @@ private fun TaskEditor(
             topBar = {
                 TodoTopAppBar(
                     title = if (taskId == null) "新建任务" else "编辑任务",
-                    navigationIcon = { BackNavigationButton(onDone) },
+                    navigationIcon = { BackNavigationButton { if (taskId != null) finishEditing() else onDone() } },
+                    actions = {
+                        if (existing != null && taskId != null) {
+                            val loaded = existing!!
+                            OverlayIconDropdownMenu(
+                                enabled = !leaving,
+                                entry = DropdownEntry(buildList {
+                                    if (loaded.status != TaskStatus.ARCHIVED) {
+                                        add(DropdownItem(text = "放弃", onClick = {
+                                            leaving = true
+                                            editQueue?.afterPending {
+                                                repository.archive(loaded.id)
+                                                reminderScheduler.cancel(loaded.id)
+                                                childTasks.forEach { reminderScheduler.cancel(it.id) }
+                                                onDone()
+                                            }
+                                        }))
+                                    }
+                                    add(DropdownItem(text = "删除", onClick = { showDeleteDialog = true }))
+                                }),
+                            ) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = "更多操作")
+                            }
+                        }
+                    },
                 )
             },
         ) { padding -> form(Modifier, padding) }
+    }
+    if (showScheduleDialog) {
+        var draftDay by rememberSaveable { mutableStateOf(dueEpochDay) }
+        var draftSecond by rememberSaveable { mutableStateOf(dueSecondOfDay) }
+        var draftReminderSecond by rememberSaveable { mutableStateOf(reminderSecondOfDay) }
+        var draftRepeat by rememberSaveable { mutableStateOf(repeatIndex) }
+        val draftDate = draftDay?.let(LocalDate::ofEpochDay)
+        val draftTime = draftSecond?.let { LocalTime.ofSecondOfDay(it.toLong()) }
+        val draftReminder = draftReminderSecond?.let { LocalTime.ofSecondOfDay(it.toLong()) }
+        WindowDialog(show = true, title = "日期", onDismissRequest = { showScheduleDialog = false }) {
+            Column(Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f, fill = false).heightIn(max = 500.dp).verticalScroll(rememberScrollState())) {
+                    TaskSchedulePicker(
+                        date = draftDate, time = draftTime, reminderTime = draftReminder, repeatIndex = draftRepeat,
+                        onDateChange = { date ->
+                            draftDay = date?.toEpochDay()
+                            if (date == null) { draftSecond = null; draftReminderSecond = null }
+                        },
+                        onTimeChange = { draftSecond = it?.toSecondOfDay() }, onReminderTimeChange = { draftReminderSecond = it?.toSecondOfDay() },
+                        onRepeatChange = { draftRepeat = it }, inDialog = true,
+                    )
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TextButton("取消", onClick = { showScheduleDialog = false }, modifier = Modifier.weight(1f))
+                    TextButton("确定", onClick = {
+                        dueEpochDay = draftDay
+                        dueSecondOfDay = draftSecond
+                        reminderSecondOfDay = draftReminderSecond
+                        repeatIndex = draftRepeat
+                        showScheduleDialog = false
+                    }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
+                }
+            }
+        }
     }
     if (showDeleteDialog && existing != null) {
         Dialog(onDismissRequest = { showDeleteDialog = false }) {
@@ -424,11 +569,13 @@ private fun TaskEditor(
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                         TextButton(text = "取消", onClick = { showDeleteDialog = false }, modifier = Modifier.weight(1f))
                         TextButton(text = "删除", onClick = {
-                            scope.launch {
-                                repository.delete(existing!!.id)
-                                reminderScheduler.cancel(existing!!.id)
+                            val deletedId = existing!!.id
+                            showDeleteDialog = false
+                            leaving = true
+                            editQueue?.afterPending {
+                                repository.delete(deletedId)
+                                reminderScheduler.cancel(deletedId)
                                 childTasks.forEach { reminderScheduler.cancel(it.id) }
-                                showDeleteDialog = false
                                 onDone()
                             }
                         }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())

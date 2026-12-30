@@ -6,6 +6,8 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +36,14 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.Role
@@ -55,7 +65,6 @@ import com.example.miuix.todo.core.model.TaskStatus
 import com.example.miuix.todo.core.navigation.TodoRoute
 import java.time.LocalDateTime
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -77,7 +86,6 @@ import top.yukonga.miuix.kmp.icon.extended.ExpandLess
 import top.yukonga.miuix.kmp.icon.extended.ExpandMore
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-private val ReminderDateTimeFormat = DateTimeFormatter.ofPattern("M月d日 HH:mm")
 private const val TaskPlacementDurationMillis = 220
 private val TaskPlacementSpec = tween<IntOffset>(TaskPlacementDurationMillis, easing = FastOutSlowInEasing)
 
@@ -115,6 +123,8 @@ fun TasksScreen(
     }
     val lists = observedLists.orEmpty()
     val tags = observedTags.orEmpty()
+    val listNames = remember(observedLists) { observedLists.orEmpty().associate { it.id to it.name } }
+    val childrenByParent = remember(allTasks) { allTasks.orEmpty().filter { it.parentId != null }.groupBy { it.parentId } }
     val now by produceState(LocalDateTime.now()) {
         while (true) {
             value = LocalDateTime.now()
@@ -149,6 +159,18 @@ fun TasksScreen(
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
     val searchFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    var scaffoldCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var searchBounds by remember { mutableStateOf<Rect?>(null) }
+    var searchButtonBounds by remember { mutableStateOf<Rect?>(null) }
+
+    fun closeSearch() {
+        searchVisible = false
+        search = ""
+        focusManager.clearFocus()
+        keyboard?.hide()
+    }
 
     fun completeTask(task: Task) {
         if (task.id in completing) return
@@ -217,6 +239,24 @@ fun TasksScreen(
     LaunchedEffect(searchVisible) { if (searchVisible) searchFocus.requestFocus() }
 
     Scaffold(
+        modifier = Modifier.fillMaxSize()
+            .onGloballyPositioned { scaffoldCoordinates = it }
+            .pointerInput(searchVisible) {
+                if (searchVisible) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        var moved = false
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
+                        } while (event.changes.any { it.pressed })
+                        val rootPosition = scaffoldCoordinates?.takeIf { it.isAttached }?.localToRoot(down.position)
+                        if (!moved && rootPosition != null && searchBounds?.contains(rootPosition) != true &&
+                            searchButtonBounds?.contains(rootPosition) != true) closeSearch()
+                    }
+                }
+            },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TodoTopAppBar(
@@ -229,9 +269,8 @@ fun TasksScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = {
-                        searchVisible = !searchVisible
-                        if (!searchVisible) search = ""
+                    IconButton(modifier = Modifier.onGloballyPositioned { searchButtonBounds = it.boundsInRoot() }, onClick = {
+                        if (searchVisible) closeSearch() else searchVisible = true
                     }) {
                         Icon(
                             imageVector = if (searchVisible) MiuixIcons.Basic.Close else MiuixIcons.Basic.Search,
@@ -257,7 +296,7 @@ fun TasksScreen(
                         onValueChange = { search = it },
                         label = "搜索任务标题或备注",
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).focusRequester(searchFocus),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).onGloballyPositioned { searchBounds = it.boundsInRoot() }.focusRequester(searchFocus),
                     )
                 }
                 LazyColumn(
@@ -270,14 +309,10 @@ fun TasksScreen(
                         val isActive = task.status == TaskStatus.ACTIVE
                         val completion = completionSnapshot[task.id]
                         TaskRow(
-                            title = task.title,
-                            status = if (completion?.keepInMain == true) TaskStatus.COMPLETED else task.status,
-                            priority = task.priority,
-                            dueText = if (view == TaskView.REMINDERS) {
-                                task.reminderAt?.format(ReminderDateTimeFormat)
-                            } else {
-                                task.dueDate?.toString()
-                            },
+                            task = if (completion?.keepInMain == true) task.copy(status = TaskStatus.COMPLETED) else task,
+                            listName = listNames[task.listId].orEmpty(),
+                            children = childrenByParent[task.id].orEmpty(),
+                            today = today,
                             onToggle = toggle@{
                                 if (task.id in completing) return@toggle
                                 if (isActive) {
@@ -374,7 +409,7 @@ private fun FinishedTasksTitle(
                 heading()
                 stateDescription = if (expanded) "已展开" else "已收起"
             }
-            .padding(start = 12.dp, end = 12.dp, top = if (firstItem) 8.dp else 2.dp, bottom = 2.dp),
+            .padding(start = 12.dp, end = 12.dp, top = if (firstItem) 8.dp else 3.5.dp, bottom = 3.5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SmallTitle("已完成&已放弃", modifier = Modifier.weight(1f), insideMargin = PaddingValues(0.dp))

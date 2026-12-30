@@ -390,21 +390,24 @@ private fun HabitDetailStats(habit: Habit, logs: List<HabitLog>, month: YearMont
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("打卡数据", style = MiuixTheme.textStyles.title3)
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DetailStat("月打卡", "$monthly 天", Modifier.weight(1f))
-                DetailStat("总打卡", "${completed.size} 天", Modifier.weight(1f))
+                DetailStat("月打卡", "$monthly", "天", Modifier.weight(1f))
+                DetailStat("总打卡", "${completed.size}", "天", Modifier.weight(1f))
             }
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DetailStat("月完成率", "$rate %", Modifier.weight(1f))
-                DetailStat("当前连续", "$streak 天", Modifier.weight(1f))
+                DetailStat("月完成率", "$rate", "%", Modifier.weight(1f))
+                DetailStat("当前连续", "$streak", "天", Modifier.weight(1f))
             }
         }
     }
 }
 
 @Composable
-private fun DetailStat(title: String, value: String, modifier: Modifier) {
+private fun DetailStat(title: String, value: String, unit: String, modifier: Modifier) {
     Column(modifier.fillMaxHeight().background(MiuixTheme.colorScheme.secondaryContainer, RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, style = MiuixTheme.textStyles.body2)
-        Text(value, style = MiuixTheme.textStyles.title2)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(value, modifier = Modifier.alignByBaseline(), style = MiuixTheme.textStyles.title2)
+            Text(" $unit", modifier = Modifier.alignByBaseline(), style = MiuixTheme.textStyles.body2)
+        }
     }
 }

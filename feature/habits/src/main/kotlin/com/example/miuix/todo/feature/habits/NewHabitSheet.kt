@@ -53,6 +53,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Add
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Close
+import top.yukonga.miuix.kmp.icon.extended.Ok
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
@@ -72,7 +73,7 @@ internal fun NewHabitSheet(
     onDismissFinished: () -> Unit,
     onSave: suspend (Habit) -> Unit,
 ) {
-    HabitEditor(null, show, onSave, onDismiss) { saving, fields, saveButton ->
+    HabitEditor(null, show, onSave, onDismiss) { saving, canSave, fields, save ->
         OverlayBottomSheet(
             show = show,
             title = "新建习惯",
@@ -80,6 +81,11 @@ internal fun NewHabitSheet(
             startAction = {
                 IconButton(onClick = onDismiss, enabled = show && !saving, minWidth = 48.dp, minHeight = 48.dp) {
                     Icon(MiuixIcons.Close, contentDescription = "取消")
+                }
+            },
+            endAction = {
+                IconButton(onClick = save, enabled = canSave, minWidth = 48.dp, minHeight = 48.dp) {
+                    Icon(MiuixIcons.Ok, contentDescription = "保存")
                 }
             },
             allowDismiss = !saving,
@@ -90,7 +96,6 @@ internal fun NewHabitSheet(
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
                     fields()
                 }
-                Box(Modifier.padding(bottom = 12.dp)) { saveButton() }
             }
         }
     }
@@ -106,13 +111,13 @@ internal fun HabitSettingsEditor(habit: Habit, onSave: suspend (Habit) -> Unit) 
         }
     }
     if (expanded) {
-        HabitEditor(habit, true, onSave, collapse) { saving, fields, saveButton ->
+        HabitEditor(habit, true, onSave, collapse) { saving, canSave, fields, save ->
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 header(!saving)
                 fields()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TextButton("取消", enabled = !saving, onClick = collapse, modifier = Modifier.weight(1f))
-                    Box(Modifier.weight(1f)) { saveButton() }
+                    TextButton("保存", enabled = canSave, onClick = save, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
                 }
             }
         }
@@ -127,7 +132,7 @@ private fun HabitEditor(
     enabled: Boolean,
     onSave: suspend (Habit) -> Unit,
     onSaved: () -> Unit,
-    content: @Composable (Boolean, @Composable () -> Unit, @Composable () -> Unit) -> Unit,
+    content: @Composable (Boolean, Boolean, @Composable () -> Unit, () -> Unit) -> Unit,
 ) {
     val today = LocalDate.now()
     val stateKey = initialHabit?.id ?: "new"
@@ -160,24 +165,26 @@ private fun HabitEditor(
 
     val inline = initialHabit != null
     val dismiss = { option = null }
+    fun expandsInline(which: HabitOption) = inline && (which == HabitOption.WEEKLY || which == HabitOption.INTERVAL)
     fun toggle(which: HabitOption) {
-        option = if (inline && option == which) null else which
+        option = if (expandsInline(which) && option == which) null else which
     }
     val panel: @Composable (HabitOption) -> Unit = { which ->
         when (which) {
             HabitOption.WEEKLY -> HabitNumberPanel("每周频率", weeklyTarget.coerceIn(1, 6), 1..6, "每周", inline, dismiss) { weeklyTarget = it }
             HabitOption.INTERVAL -> HabitNumberPanel("时间间隔", intervalDays.coerceIn(2, 365), 2..365, "每", inline, dismiss) { intervalDays = it }
-            HabitOption.DURATION -> HabitDurationPanel(durationDays, inline, dismiss) { durationDays = it }
-            HabitOption.START -> HabitDatePickerPanel(start, inline, dismiss) {
+            HabitOption.DURATION -> HabitDurationPanel(durationDays, dismiss) { durationDays = it }
+            HabitOption.START -> HabitDatePickerPanel(start, dismiss) {
                 startDay = it.toEpochDay()
                 dismiss()
             }
-            HabitOption.REMINDER -> HabitReminderPanel(reminderMinutes, inline, dismiss) { reminderMinutes = it }
+            HabitOption.REMINDER -> HabitReminderPanel(reminderMinutes, dismiss) { reminderMinutes = it }
         }
     }
     val optionRow: @Composable (HabitOption, String, String) -> Unit = { which, title, value ->
-        HabitOptionRow(title, value, inline, expanded = inline && option == which) { toggle(which) }
-        if (inline && option == which) panel(which)
+        val expandedInline = expandsInline(which)
+        HabitOptionRow(title, value, expandedInline, expanded = expandedInline && option == which) { toggle(which) }
+        if (expandedInline && option == which) panel(which)
     }
     val fields: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -234,55 +241,47 @@ private fun HabitEditor(
             Card(Modifier.fillMaxWidth()) {
                 val reminderSummary = reminderMinutes.takeIf { it.isNotEmpty() }?.sorted()
                     ?.joinToString("、") { LocalTime.ofSecondOfDay(it * 60L).format(TimeFormat) } ?: "未设置"
-                if (inline) {
-                    optionRow(HabitOption.REMINDER, "提醒", reminderSummary)
-                } else {
-                    ArrowPreference(title = "提醒", summary = reminderSummary, onClick = { toggle(HabitOption.REMINDER) })
-                }
+                ArrowPreference(title = "提醒", summary = reminderSummary, onClick = { toggle(HabitOption.REMINDER) })
             }
             if (saveFailed) Text("保存失败，请重试", color = colors.error)
         }
     }
-    val saveButton: @Composable () -> Unit = {
-        TextButton(
-            text = "保存",
-            enabled = enabled && !saving && name.isNotBlank() && (frequency != HabitFrequency.DAYS || weekdays != 0),
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.textButtonColorsPrimary(),
-            onClick = {
-                if (saving) return@TextButton
-                val habit = (initialHabit ?: Habit(title = name.trim())).copy(
-                    title = name.trim(),
-                    weekdays = (0..6)
-                        .filter { weekdays and (1 shl it) != 0 }
-                        .map { if (it == 0) 7 else it }
-                        .toSet(),
-                    frequency = frequency,
-                    weeklyTarget = weeklyTarget,
-                    intervalDays = intervalDays,
-                    startDate = start,
-                    durationDays = durationDays,
-                    reminderTimes = reminderMinutes.map { LocalTime.ofSecondOfDay(it * 60L) }.toSet(),
-                )
-                saveFailed = false
-                saving = true
-                scope.launch {
-                    try {
-                        onSave(habit)
-                        onSaved()
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        saveFailed = true
-                    } finally {
-                        saving = false
-                    }
+    val canSave = enabled && !saving && name.isNotBlank() && (frequency != HabitFrequency.DAYS || weekdays != 0)
+    val save: () -> Unit = {
+        if (canSave && !saving) {
+            val habit = (initialHabit ?: Habit(title = name.trim())).copy(
+                title = name.trim(),
+                weekdays = (0..6)
+                    .filter { weekdays and (1 shl it) != 0 }
+                    .map { if (it == 0) 7 else it }
+                    .toSet(),
+                frequency = frequency,
+                weeklyTarget = weeklyTarget,
+                intervalDays = intervalDays,
+                startDate = start,
+                durationDays = durationDays,
+                reminderTimes = reminderMinutes.map { LocalTime.ofSecondOfDay(it * 60L) }.toSet(),
+            )
+            saveFailed = false
+            saving = true
+            scope.launch {
+                try {
+                    onSave(habit)
+                    onSaved()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    saveFailed = true
+                } finally {
+                    saving = false
                 }
-            },
-        )
+            }
+        }
     }
-    content(saving, fields, saveButton)
-    if (!inline) option?.let { panel(it) }
+    content(saving, canSave, fields, save)
+    option?.let { which ->
+        if (!expandsInline(which)) panel(which)
+    }
 }
 
 @Composable
@@ -333,7 +332,6 @@ private fun Int?.summary(): String = when {
 @Composable
 private fun HabitDurationPanel(
     initialDays: Int?,
-    inline: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (Int?) -> Unit,
 ) {
@@ -351,17 +349,17 @@ private fun HabitDurationPanel(
     }
     val customDays = customDaysText.toIntOrNull()?.takeIf { it in 1..999 }
 
-    HabitOptionPanel("坚持天数", inline, onDismiss) {
+    WindowDialog(show = true, title = "坚持天数", onDismissRequest = onDismiss) {
         val scrollState = rememberScrollState()
         val maxScroll = scrollState.maxValue
         LaunchedEffect(selection, maxScroll) {
-            if (!inline && selection == CustomHabitDuration && maxScroll != Int.MAX_VALUE) {
+            if (selection == CustomHabitDuration && maxScroll != Int.MAX_VALUE) {
                 scrollState.animateScrollTo(maxScroll)
             }
         }
         Column(Modifier.fillMaxWidth()) {
             Column(
-                if (inline) Modifier.fillMaxWidth() else Modifier.weight(1f, fill = false).heightIn(max = 440.dp).verticalScroll(scrollState),
+                Modifier.weight(1f, fill = false).heightIn(max = 440.dp).verticalScroll(scrollState),
             ) {
                 Card(Modifier.fillMaxWidth()) {
                     RadioButtonPreference(
@@ -463,7 +461,6 @@ private fun HabitNumberPanel(
 @Composable
 private fun HabitReminderPanel(
     reminderMinutes: IntArray,
-    inline: Boolean,
     onDismiss: () -> Unit,
     onReminderMinutesChange: (IntArray) -> Unit,
 ) {
@@ -479,7 +476,7 @@ private fun HabitReminderPanel(
         minute = (minutes ?: 9 * 60) % 60
     }
 
-    HabitOptionPanel("提醒时间", inline, onDismiss) {
+    WindowDialog(show = true, title = "提醒时间", onDismissRequest = onDismiss) {
         if (addingReminder || editingReminder >= 0) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 NumberPicker(value = hour, onValueChange = { hour = it }, range = 0..23, label = ::twoDigits, wrapAround = true, modifier = Modifier.weight(1f))
@@ -516,7 +513,7 @@ private fun HabitReminderPanel(
             }
         } else {
             Column(
-                if (inline) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
             ) {
                 Card(Modifier.fillMaxWidth()) {
                     if (reminderMinutes.isEmpty()) {

@@ -58,6 +58,7 @@ import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Refresh
 import top.yukonga.miuix.kmp.icon.extended.Stopwatch
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 
@@ -83,6 +84,7 @@ internal fun TaskSchedulePicker(
     onReminderTimeChange: (LocalTime?) -> Unit,
     onRepeatChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    inDialog: Boolean = false,
 ) {
     val today = LocalDate.now()
     val pager = rememberPagerState(
@@ -141,13 +143,21 @@ internal fun TaskSchedulePicker(
         Card(modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) {
             ScheduleRow("时间", time?.formatTime() ?: "无", MiuixIcons.Stopwatch) { picker = TimePickerTarget.DUE }
             ScheduleRow("提醒", reminderTime?.formatTime() ?: "无", MiuixIcons.Alarm) { picker = TimePickerTarget.REMINDER }
-            OverlayDropdownPreference(
-                title = "重复",
-                items = listOf("无", "每天", "每周"),
-                selectedIndex = repeatIndex.coerceIn(0, 2),
-                onSelectedIndexChange = onRepeatChange,
-                startAction = { Icon(MiuixIcons.Refresh, contentDescription = null, tint = MiuixTheme.colorScheme.onSurfaceVariantActions) },
-            )
+            if (inDialog) {
+                WindowDropdownPreference(
+                    title = "重复", items = listOf("无", "每天", "每周"), selectedIndex = repeatIndex.coerceIn(0, 2),
+                    onSelectedIndexChange = onRepeatChange,
+                    startAction = { Icon(MiuixIcons.Refresh, contentDescription = null, tint = MiuixTheme.colorScheme.onSurfaceVariantActions) },
+                )
+            } else {
+                OverlayDropdownPreference(
+                    title = "重复",
+                    items = listOf("无", "每天", "每周"),
+                    selectedIndex = repeatIndex.coerceIn(0, 2),
+                    onSelectedIndexChange = onRepeatChange,
+                    startAction = { Icon(MiuixIcons.Refresh, contentDescription = null, tint = MiuixTheme.colorScheme.onSurfaceVariantActions) },
+                )
+            }
         }
         if (date != null) {
             TextButton(

@@ -46,6 +46,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.window.WindowDialog
 
 private val FirstHabitPickerMonth = YearMonth.of(1900, 1)
 private const val HabitPickerMonthCount = (2100 - 1900 + 1) * 12
@@ -60,7 +61,6 @@ private val HabitLunarDayNames = listOf(
 @Composable
 internal fun HabitDatePickerPanel(
     initial: LocalDate,
-    inline: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (LocalDate) -> Unit,
 ) {
@@ -74,7 +74,7 @@ internal fun HabitDatePickerPanel(
     val scope = rememberCoroutineScope()
     val month = FirstHabitPickerMonth.plusMonths(pager.currentPage.toLong())
 
-    HabitOptionPanel("开始日期", inline, onDismiss) {
+    WindowDialog(show = true, title = "开始日期", onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 0.dp, bottom = 4.dp),

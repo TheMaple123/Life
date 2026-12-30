@@ -46,7 +46,7 @@ class AppContainer(application: Application) {
     val syncApi: TodoSyncApi by lazy { NoopSyncApi() }
 
     private val homeTasks by lazy {
-        taskRepository.observeTasks(TaskQuery(includeCompleted = true)).shareIn(
+        taskRepository.observeTasks(TaskQuery(includeCompleted = true, includeArchived = true)).shareIn(
             appScope,
             SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000, replayExpirationMillis = 0),
             replay = 1,
