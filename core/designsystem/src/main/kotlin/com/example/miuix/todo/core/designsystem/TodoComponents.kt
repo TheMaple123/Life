@@ -38,11 +38,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.miuix.todo.core.domain.effectiveDeadline
 import com.example.miuix.todo.core.model.Task
 import com.example.miuix.todo.core.model.TaskPriority
 import com.example.miuix.todo.core.model.TaskStatus
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.Duration
 import java.time.temporal.ChronoUnit
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
@@ -55,6 +59,7 @@ import top.yukonga.miuix.kmp.basic.SmallTitleDefaults
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.TopAppBarDefaults
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Alarm
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -150,6 +155,8 @@ fun TaskRow(
     modifier: Modifier = Modifier,
     completionProgress: State<Float>? = null,
     accentCompletedCheckbox: Boolean = false,
+    now: LocalDateTime = LocalDateTime.now(),
+    onRestore: (() -> Unit)? = null,
 ) {
     val colors = MiuixTheme.colorScheme
     val status = task.status
@@ -163,7 +170,9 @@ fun TaskRow(
     Card(modifier = modifier, onClick = onClick) {
         BasicComponent(
             startAction = {
-                Checkbox(
+                if (task.isDeferred(today) && !inactive) {
+                    TextButton(text = "恢复", onClick = onRestore ?: onClick)
+                } else if (!task.isRecord) Checkbox(
                     state = checkboxState,
                     onClick = onToggle,
                     colors = CheckboxDefaults.checkboxColors(
@@ -181,7 +190,7 @@ fun TaskRow(
                 )
             },
         ) {
-            TaskRowTitle(task.title, inactive, completionProgress)
+            TaskRowTitle(task.title, inactive && !task.isRecord, completionProgress)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 FlowRow(
                     modifier = Modifier.weight(1f).alignByBaseline(),
@@ -194,7 +203,7 @@ fun TaskRow(
                         TaskPriority.MEDIUM -> "!!" to "中"
                         TaskPriority.HIGH -> "!!!" to "高"
                     }
-                    priority?.let { (marks, label) ->
+                    priority?.takeUnless { task.isRecord }?.let { (marks, label) ->
                         Text(
                             marks,
                             modifier = Modifier.alignByBaseline().semantics { contentDescription = "优先级$label" },
@@ -203,8 +212,27 @@ fun TaskRow(
                             color = if (inactive) colors.onSurfaceVariantSummary else colors.primary,
                         )
                     }
-                    TaskMetadataText(taskDueLabel(task, today), Modifier.alignByBaseline())
-                    task.reminderAt?.let { reminder ->
+                    when {
+                        task.isRecord -> TaskMetadataText("仅记录", Modifier.alignByBaseline())
+                        task.isDeferred(today) -> TaskMetadataText(
+                            task.availableDate?.let { "${formatTaskDate(it, today)}可做" } ?: "以后再做",
+                            Modifier.alignByBaseline(),
+                        )
+                    }
+                    taskCountdown(task, now)?.let { countdown ->
+                        Text(
+                            countdown.text,
+                            modifier = Modifier.alignByBaseline(),
+                            style = MiuixTheme.textStyles.body2,
+                            color = if (countdown.urgent) colors.error else colors.onSurfaceVariantSummary,
+                        )
+                    }
+                    if (!task.isRecord) {
+                        val effective = task.effectiveDeadline(now)
+                        val displayed = if (effective == null) task else task.copy(dueDate = effective.toLocalDate(), dueTime = task.dueTime?.let { effective })
+                        TaskMetadataText(taskDueLabel(displayed, today), Modifier.alignByBaseline())
+                    }
+                    task.reminderAt?.takeUnless { task.isRecord }?.let { reminder ->
                         Icon(
                             MiuixIcons.Alarm,
                             contentDescription = "提醒 ${reminder.format(TaskReminderDescriptionFormat)}",
@@ -212,12 +240,13 @@ fun TaskRow(
                             tint = colors.onSurfaceVariantSummary,
                         )
                     }
-                    if (children.isNotEmpty()) {
+                    if (!task.isRecord && children.any { !it.isRecord }) {
                         Row(modifier = Modifier.alignByBaseline()) {
                             SubtaskIcon(colors.onSurfaceVariantSummary, Modifier.alignBy { (it.measuredHeight * 0.8f).toInt() })
                             Spacer(Modifier.width(3.dp))
-                            val active = children.count { it.status == TaskStatus.ACTIVE }
-                            TaskMetadataText("$active/${children.size}", Modifier.alignByBaseline())
+                            val counted = children.filterNot { it.isRecord }
+                            val active = counted.count { it.status == TaskStatus.ACTIVE }
+                            TaskMetadataText("$active/${counted.size}", Modifier.alignByBaseline())
                         }
                     }
                 }
@@ -232,6 +261,22 @@ fun TaskRow(
             }
         }
     }
+}
+
+data class TaskCountdown(val text: String, val urgent: Boolean)
+
+fun taskCountdown(task: Task, now: LocalDateTime, deadlineDate: LocalDate? = null): TaskCountdown? {
+    if (task.isRecord || task.isDeferred(now.toLocalDate()) || task.status != TaskStatus.ACTIVE || !task.showCountdown) return null
+    val deadline = if (deadlineDate != null) deadlineDate.atTime(task.dueTime?.toLocalTime() ?: LocalTime.MAX)
+        else task.effectiveDeadline(now) ?: return null
+    val seconds = Duration.between(now, deadline).seconds
+    val magnitude = if (seconds < 0) -seconds else seconds
+    val amount = when {
+        magnitude >= 86_400 -> "${magnitude / 86_400}天"
+        magnitude >= 3_600 -> "${magnitude / 3_600}小时"
+        else -> "${((magnitude + 59) / 60).coerceAtLeast(1)}分钟"
+    }
+    return TaskCountdown(if (seconds < 0) "已逾期 $amount" else "还剩 $amount", seconds <= 86_400)
 }
 
 private val TaskDateFormat = DateTimeFormatter.ofPattern("yyyy年M月d日")

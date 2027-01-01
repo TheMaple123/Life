@@ -2,6 +2,7 @@ package com.example.miuix.todo.feature.home
 
 import com.example.miuix.todo.core.model.Task
 import com.example.miuix.todo.core.model.TaskStatus
+import com.example.miuix.todo.core.model.TaskMode
 import java.time.LocalDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -58,5 +59,16 @@ class HomeOverviewTest {
         assertEquals(0, overview.overdue)
         assertEquals(1, overview.dueSoon)
         assertEquals(null, overview.upcomingTasks.first().dueTime)
+    }
+    @Test
+    fun `records are excluded and deferred tasks become available on their date`() {
+        val deferred = task("later").copy(mode = TaskMode.LATER, availableDate = now.toLocalDate().plusDays(1))
+        val someday = task("someday").copy(mode = TaskMode.LATER)
+        val record = task("record", now.minusDays(1)).copy(mode = TaskMode.RECORD)
+        val overview = listOf(deferred, someday, record).toOverview(now)
+        assertEquals(2, overview.activeCount)
+        assertEquals(0, overview.overdue)
+        assertEquals(emptyList<String>(), overview.upcomingTasks.map { it.id })
+        assertEquals(listOf("later"), listOf(deferred, someday, record).toOverview(now.plusDays(1)).upcomingTasks.map { it.id })
     }
 }

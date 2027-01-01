@@ -5,6 +5,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.util.UUID
 
+enum class TaskMode { NORMAL, LATER, RECORD }
 enum class TaskStatus { ACTIVE, COMPLETED, ARCHIVED }
 enum class TaskPriority { NONE, LOW, MEDIUM, HIGH }
 enum class AppThemeMode { SYSTEM, LIGHT, DARK }
@@ -42,7 +43,13 @@ data class Task(
     val reminderAt: LocalDateTime? = null,
     val createdAt: LocalDateTime = LocalDateTime.now(),
     val updatedAt: LocalDateTime = createdAt,
-)
+    val mode: TaskMode = TaskMode.NORMAL,
+    val availableDate: LocalDate? = null,
+    val showCountdown: Boolean = false,
+) {
+    val isRecord: Boolean get() = mode == TaskMode.RECORD
+    fun isDeferred(today: LocalDate): Boolean = mode == TaskMode.LATER && (availableDate == null || availableDate.isAfter(today))
+}
 
 data class CalendarEvent(
     val id: String = UUID.randomUUID().toString(),

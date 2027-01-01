@@ -57,7 +57,7 @@ interface TaskDao {
     @Query("SELECT * FROM tasks")
     suspend fun getTasks(): List<TaskEntity>
 
-    @Query("SELECT id, title, reminderEpochMillis FROM tasks WHERE status = 'ACTIVE' AND reminderEpochMillis > :now")
+    @Query("SELECT id, title, reminderEpochMillis FROM tasks WHERE status = 'ACTIVE' AND mode != 'RECORD' AND reminderEpochMillis > :now")
     suspend fun getUpcomingReminders(now: Long): List<ScheduledTaskReminder>
 
     @Query("DELETE FROM tags WHERE id = :id")

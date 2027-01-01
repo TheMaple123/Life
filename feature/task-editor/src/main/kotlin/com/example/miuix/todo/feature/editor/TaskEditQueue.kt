@@ -9,6 +9,8 @@ import com.example.miuix.todo.core.domain.ReminderSpec
 import com.example.miuix.todo.core.domain.TaskRepository
 import com.example.miuix.todo.core.model.Task
 import com.example.miuix.todo.core.model.TaskStatus
+import com.example.miuix.todo.core.model.TaskMode
+import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -55,12 +57,12 @@ internal class TaskEditQueue(
     fun update(change: (Task) -> Task) {
         operations.trySend {
             val next = change(task)
-            val reminderChanged = task.reminderAt != next.reminderAt || task.status != next.status ||
+            val reminderChanged = task.reminderAt != next.reminderAt || task.status != next.status || task.mode != next.mode ||
                 (task.title != next.title && next.reminderAt != null && next.status == TaskStatus.ACTIVE)
             repository.update(next)
             if (reminderChanged) {
                 scheduler.cancel(next.id)
-                next.reminderAt?.takeIf { next.status == TaskStatus.ACTIVE }?.let {
+                next.reminderAt?.takeIf { next.status == TaskStatus.ACTIVE && next.mode != TaskMode.RECORD && it.isAfter(LocalDateTime.now()) }?.let {
                     scheduler.schedule(ReminderSpec(next.id, next.title, it.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()))
                 }
             }

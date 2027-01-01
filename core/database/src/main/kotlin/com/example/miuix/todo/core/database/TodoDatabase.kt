@@ -10,7 +10,7 @@ import com.example.miuix.todo.core.model.INBOX_LIST_ID
 
 @Database(
     entities = [TaskEntity::class, TaskListEntity::class, CalendarEventEntity::class, TagEntity::class, HabitEntity::class, HabitLogEntity::class, HabitNoteEntity::class],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class TodoDatabase : RoomDatabase() {
@@ -69,11 +69,19 @@ abstract class TodoDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tasks ADD COLUMN mode TEXT NOT NULL DEFAULT 'NORMAL'")
+                db.execSQL("ALTER TABLE tasks ADD COLUMN availableEpochDay INTEGER")
+                db.execSQL("ALTER TABLE tasks ADD COLUMN showCountdown INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun create(context: Context): TodoDatabase = Room.databaseBuilder(
             context.applicationContext,
             TodoDatabase::class.java,
             "miuix-todo.db",
-        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
             .addCallback(object : Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {
                     db.seedDefaults()

@@ -124,7 +124,7 @@ fun HomeScreen(
                     }
                     if (current.upcomingTasks.isEmpty()) {
                         Text(
-                            "暂无待完成任务，点击右下角添加新待办",
+                            if (current.activeCount > 0) "暂无可做任务，可在待办中查看以后再做" else "暂无待完成任务，点击右下角添加新待办",
                             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             fontSize = 14.sp,
@@ -136,6 +136,7 @@ fun HomeScreen(
                                 listName = listNames[task.listId].orEmpty(),
                                 children = current.childrenByParent[task.id].orEmpty(),
                                 today = now.toLocalDate(),
+                                now = now,
                                 onToggle = {
                                     scope.launch {
                                         repository.complete(task.id, true)

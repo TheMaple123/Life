@@ -7,5 +7,6 @@ android { namespace = "com.example.miuix.todo.core.navigation"; compileSdk = lib
 
 dependencies {
     api(libs.miuix.nav)
+    api(project(":core:model"))
     implementation(libs.kotlinx.serialization.json)
 }

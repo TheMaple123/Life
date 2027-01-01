@@ -40,6 +40,7 @@ import com.example.miuix.todo.core.domain.ReminderSpec
 import com.example.miuix.todo.core.domain.TaskRepository
 import com.example.miuix.todo.core.model.INBOX_LIST_ID
 import com.example.miuix.todo.core.model.Task
+import com.example.miuix.todo.core.model.TaskMode
 import com.example.miuix.todo.core.model.TaskList
 import com.example.miuix.todo.core.model.TaskPriority
 import com.example.miuix.todo.core.model.TaskQuery
@@ -77,6 +78,8 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 
 private val RepeatRules = listOf(null, "DAILY", "WEEKLY")
 
+private fun LocalDate.displayDate(): String = "${year}年${monthValue}月${dayOfMonth}日"
+
 @Composable
 fun NewTaskBottomSheet(
     repository: TaskRepository,
@@ -87,6 +90,7 @@ fun NewTaskBottomSheet(
     show: Boolean,
     onDismissRequest: () -> Unit,
     onDismissFinished: () -> Unit,
+    initialMode: TaskMode = TaskMode.NORMAL,
 ) {
     TaskEditor(
         repository = repository,
@@ -99,6 +103,7 @@ fun NewTaskBottomSheet(
         onDone = onDismissRequest,
         sheetVisible = show,
         onSheetDismissFinished = onDismissFinished,
+        initialMode = initialMode,
     )
 }
 
@@ -128,6 +133,7 @@ private fun TaskEditor(
     onDone: () -> Unit,
     sheetVisible: Boolean? = null,
     onSheetDismissFinished: (() -> Unit)? = null,
+    initialMode: TaskMode = TaskMode.NORMAL,
 ) {
     val taskFlow = remember(repository, taskId) { taskId?.let(repository::observeTask) ?: flowOf(null) }
     val existing by taskFlow.collectAsStateWithLifecycle(initialValue = null)
@@ -147,10 +153,17 @@ private fun TaskEditor(
     var priorityIndex by rememberSaveable(taskId) { mutableStateOf(0) }
     var repeatIndex by rememberSaveable(taskId) { mutableStateOf(0) }
     var dueSecondOfDay by rememberSaveable(taskId) { mutableStateOf<Int?>(null) }
+    var modeIndex by rememberSaveable(taskId, initialMode) { mutableStateOf(initialMode.ordinal) }
+    var availableEpochDay by rememberSaveable(taskId) { mutableStateOf<Long?>(null) }
+    var countdown by rememberSaveable(taskId) { mutableStateOf(false) }
+    var reminderEpochDay by rememberSaveable(taskId) { mutableStateOf<Long?>(null) }
+    var showReminderDialog by rememberSaveable(taskId) { mutableStateOf(false) }
+    var showAvailableDialog by rememberSaveable(taskId) { mutableStateOf(false) }
     var reminderSecondOfDay by rememberSaveable(taskId) { mutableStateOf<Int?>(null) }
     val selectedDate = dueEpochDay?.let(LocalDate::ofEpochDay)
     val selectedTime = dueSecondOfDay?.let { LocalTime.ofSecondOfDay(it.toLong()) }
     val selectedReminderTime = reminderSecondOfDay?.let { LocalTime.ofSecondOfDay(it.toLong()) }
+    var dateConflict by rememberSaveable(taskId) { mutableStateOf(false) }
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
     var initialized by rememberSaveable(taskId) { mutableStateOf(false) }
     var selectedTagIds by rememberSaveable(
@@ -173,6 +186,12 @@ private fun TaskEditor(
         if (initialized) return@LaunchedEffect
         title = task.title
         note = task.note
+        val expiredLater = task.mode == TaskMode.LATER &&
+            task.availableDate?.let { !it.isAfter(LocalDate.now()) } == true
+        modeIndex = if (expiredLater) TaskMode.NORMAL.ordinal else task.mode.ordinal
+        availableEpochDay = if (expiredLater) null else task.availableDate?.toEpochDay()
+        countdown = task.showCountdown
+        reminderEpochDay = task.reminderAt?.toLocalDate()?.toEpochDay()
         dueEpochDay = task.dueDate?.toEpochDay()
         priorityIndex = task.priority.ordinal
         repeatIndex = RepeatRules.indexOf(task.repeatRule).coerceAtLeast(0)
@@ -194,16 +213,26 @@ private fun TaskEditor(
             },
         )
     } else null
+    LaunchedEffect(editQueue) {
+        val task = loadedTask
+        if (task != null && task.mode == TaskMode.LATER &&
+            task.availableDate?.let { !it.isAfter(LocalDate.now()) } == true) {
+            editQueue?.update { it.copy(mode = TaskMode.NORMAL, availableDate = null) }
+        }
+    }
     fun updateSchedule() {
         val date = dueEpochDay?.let(LocalDate::ofEpochDay)
         val time = dueSecondOfDay?.let { LocalTime.ofSecondOfDay(it.toLong()) }
         val reminder = reminderSecondOfDay?.let { LocalTime.ofSecondOfDay(it.toLong()) }
         val repeat = RepeatRules[repeatIndex]
+        val reminderDate = reminderEpochDay?.let(LocalDate::ofEpochDay)
+        val countdownEnabled = countdown && date != null
         editQueue?.update {
             it.copy(
                 dueDate = date,
                 dueTime = time?.let { value -> date?.atTime(value) },
-                reminderAt = reminder?.let { value -> date?.atTime(value) },
+                reminderAt = reminder?.let { value -> reminderDate?.atTime(value) },
+                showCountdown = countdownEnabled,
                 repeatRule = repeat,
             )
         }
@@ -222,7 +251,7 @@ private fun TaskEditor(
     fun saveTask() {
         if (taskId != null || title.isBlank() || saving) return
         val dueTime = selectedTime?.let { selectedDate?.atTime(it) }
-        val reminderAt = selectedReminderTime?.let { selectedDate?.atTime(it) }
+        val reminderAt = selectedReminderTime?.let { reminderEpochDay?.let(LocalDate::ofEpochDay)?.atTime(it) }
         val listId = if (observedLists?.none { it.id == selectedListId } == true) INBOX_LIST_ID else selectedListId
         val task = Task(listId = listId, title = title.trim()).copy(
             listId = listId, title = title.trim(), note = note.trim(), dueDate = selectedDate,
@@ -231,6 +260,8 @@ private fun TaskEditor(
             reminderAt = reminderAt,
             dueTime = dueTime,
             tagIds = selectedTagIds,
+            mode = TaskMode.entries[modeIndex], availableDate = availableEpochDay?.let(LocalDate::ofEpochDay),
+            showCountdown = countdown && selectedDate != null,
         )
         val subtasks = newSubtaskTitles
         saving = true
@@ -241,7 +272,7 @@ private fun TaskEditor(
                     repository.create(Task(listId = task.listId, parentId = task.id, title = childTitle, dueDate = task.dueDate))
                 }
                 reminderScheduler.cancel(task.id)
-                reminderAt?.takeIf { task.status == TaskStatus.ACTIVE }?.let {
+                reminderAt?.takeIf { task.status == TaskStatus.ACTIVE && task.mode != TaskMode.RECORD && it.isAfter(LocalDateTime.now()) }?.let {
                     reminderScheduler.schedule(
                         ReminderSpec(task.id, task.title, it.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
                     )
@@ -280,14 +311,40 @@ private fun TaskEditor(
                 }
             }
             item {
+                Card(modifier = Modifier.padding(horizontal = 12.dp)) {
+                    OverlayDropdownPreference(title = "类型", enabled = canEdit, items = listOf("普通待办", "以后再做", "仅记录"), selectedIndex = modeIndex,
+                        onSelectedIndexChange = { index ->
+                            if (index == TaskMode.LATER.ordinal && availableEpochDay != null &&
+                                dueEpochDay?.let { availableEpochDay!! > it } == true) {
+                                showAvailableDialog = true
+                            } else {
+                                modeIndex = index
+                                dateConflict = false
+                                if (index == TaskMode.NORMAL.ordinal) availableEpochDay = null
+                                editQueue?.update {
+                                    it.copy(
+                                        mode = TaskMode.entries[index],
+                                        availableDate = if (index == TaskMode.NORMAL.ordinal) null else it.availableDate,
+                                    )
+                                }
+                            }
+                        })
+                    if (modeIndex == TaskMode.LATER.ordinal) BasicComponent(
+                        title = "可做日期", summary = availableEpochDay?.let { LocalDate.ofEpochDay(it).displayDate() } ?: "未设置，手动恢复",
+                        endActions = { Icon(MiuixIcons.ChevronForward, contentDescription = null) },
+                        onClick = if (canEdit) ({ showAvailableDialog = true }) else null,
+                    )
+                }
+            }
+            if (modeIndex != TaskMode.RECORD.ordinal) item {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                     val dateRow: @Composable () -> Unit = {
                         BasicComponent(
-                            title = "日期",
+                            title = "截止日期",
                             summary = buildString {
-                                append(selectedDate?.let { "${it.year}年${it.monthValue}月${it.dayOfMonth}日" } ?: "未设置日期")
+                                append(selectedDate?.displayDate() ?: "未设置日期")
                                 selectedTime?.let { append(" · ${it.toString().take(5)}") }
-                                selectedReminderTime?.let { append(" · 提醒 ${it.toString().take(5)}") }
+                                if (countdown && selectedDate != null) append(" · 倒计时")
                             },
                             endActions = {
                                 Icon(
@@ -311,32 +368,53 @@ private fun TaskEditor(
                         TaskSchedulePicker(
                             date = selectedDate,
                             time = selectedTime,
-                            reminderTime = selectedReminderTime,
                             repeatIndex = repeatIndex,
                             onDateChange = { date ->
-                                dueEpochDay = date?.toEpochDay()
-                                if (date == null) {
-                                    dueSecondOfDay = null
-                                    reminderSecondOfDay = null
+                                if (modeIndex == TaskMode.LATER.ordinal && date != null &&
+                                    availableEpochDay?.let { it > date.toEpochDay() } == true) {
+                                    dateConflict = true
+                                } else {
+                                    dateConflict = false
+                                    dueEpochDay = date?.toEpochDay()
+                                    if (date == null) {
+                                        dueSecondOfDay = null
+                                        countdown = false
+                                    }
+                                    updateSchedule()
                                 }
-                                updateSchedule()
                             },
                             onTimeChange = {
                                 dueSecondOfDay = it?.toSecondOfDay()
-                                updateSchedule()
-                            },
-                            onReminderTimeChange = {
-                                reminderSecondOfDay = it?.toSecondOfDay()
                                 updateSchedule()
                             },
                             onRepeatChange = {
                                 repeatIndex = it
                                 updateSchedule()
                             },
+                            showCountdown = countdown,
+                            onCountdownChange = {
+                                countdown = it
+                                updateSchedule()
+                            },
                             modifier = Modifier.padding(top = 8.dp),
                         )
                     }
-                    Card { dateRow() }
+                    Card {
+                        dateRow()
+                        BasicComponent(
+                            title = "提醒",
+                            summary = reminderEpochDay?.let { day ->
+                                selectedReminderTime?.let { time ->
+                                    val date = LocalDate.ofEpochDay(day)
+                                    val expired = !date.atTime(time).isAfter(LocalDateTime.now())
+                                    "${date.displayDate()} ${time.toString().take(5)}" + if (expired) " · 已过期，不会提醒" else ""
+                                }
+                            } ?: "无",
+                            endActions = { Icon(MiuixIcons.ChevronForward, contentDescription = null) },
+                            onClick = if (canEdit) ({ showReminderDialog = true }) else null,
+                        )
+                    }
+                    if (dateConflict) Text("可做日期不能晚于截止日期，请调整日期", color = MiuixTheme.colorScheme.error)
                     if (sheetVisible == null && scheduleExpanded && canEdit) datePicker()
                 }
             }
@@ -355,7 +433,7 @@ private fun TaskEditor(
                             }
                         },
                     )
-                    OverlayDropdownPreference(
+                    if (modeIndex != TaskMode.RECORD.ordinal) OverlayDropdownPreference(
                         title = "优先级",
                         enabled = canEdit,
                         items = listOf("无", "低", "中", "高"),
@@ -393,7 +471,7 @@ private fun TaskEditor(
                     )
                 }
             }
-            item {
+            if (modeIndex != TaskMode.RECORD.ordinal || childTasks.isNotEmpty() || newSubtaskTitles.isNotEmpty()) item {
                 if (sheetVisible == null) SmallTitle("子任务")
                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     childTasks.forEach { child ->
@@ -435,7 +513,7 @@ private fun TaskEditor(
                             onToggle = {}, onClick = {},
                         )
                     }
-                    Card {
+                    if (modeIndex != TaskMode.RECORD.ordinal) Card {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(12.dp)) {
                             TextField(value = subtaskDraft, onValueChange = { subtaskDraft = it }, label = "添加子任务", singleLine = true, enabled = canEdit, modifier = Modifier.weight(1f))
                             TextButton(
@@ -504,7 +582,7 @@ private fun TaskEditor(
                             OverlayIconDropdownMenu(
                                 enabled = !leaving,
                                 entry = DropdownEntry(buildList {
-                                    if (loaded.status != TaskStatus.ARCHIVED) {
+                                    if (loaded.status != TaskStatus.ARCHIVED && modeIndex != TaskMode.RECORD.ordinal) {
                                         add(DropdownItem(text = "放弃", onClick = {
                                             leaving = true
                                             editQueue?.afterPending {
@@ -529,36 +607,97 @@ private fun TaskEditor(
     if (showScheduleDialog) {
         var draftDay by rememberSaveable { mutableStateOf(dueEpochDay) }
         var draftSecond by rememberSaveable { mutableStateOf(dueSecondOfDay) }
-        var draftReminderSecond by rememberSaveable { mutableStateOf(reminderSecondOfDay) }
+        var draftCountdown by rememberSaveable { mutableStateOf(countdown) }
         var draftRepeat by rememberSaveable { mutableStateOf(repeatIndex) }
         val draftDate = draftDay?.let(LocalDate::ofEpochDay)
         val draftTime = draftSecond?.let { LocalTime.ofSecondOfDay(it.toLong()) }
-        val draftReminder = draftReminderSecond?.let { LocalTime.ofSecondOfDay(it.toLong()) }
-        WindowDialog(show = true, title = "日期", onDismissRequest = { showScheduleDialog = false }) {
+        WindowDialog(show = true, title = "截止日期", onDismissRequest = { showScheduleDialog = false }) {
             Column(Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f, fill = false).heightIn(max = 500.dp).verticalScroll(rememberScrollState())) {
                     TaskSchedulePicker(
-                        date = draftDate, time = draftTime, reminderTime = draftReminder, repeatIndex = draftRepeat,
+                        date = draftDate, time = draftTime, repeatIndex = draftRepeat,
                         onDateChange = { date ->
                             draftDay = date?.toEpochDay()
-                            if (date == null) { draftSecond = null; draftReminderSecond = null }
+                            if (date == null) {
+                                draftSecond = null
+                                draftCountdown = false
+                            }
                         },
-                        onTimeChange = { draftSecond = it?.toSecondOfDay() }, onReminderTimeChange = { draftReminderSecond = it?.toSecondOfDay() },
-                        onRepeatChange = { draftRepeat = it }, inDialog = true,
+                        onTimeChange = { draftSecond = it?.toSecondOfDay() },
+                        onRepeatChange = { draftRepeat = it }, inDialog = true, showCountdown = draftCountdown, onCountdownChange = { draftCountdown = it },
                     )
                 }
+                val conflict = modeIndex == TaskMode.LATER.ordinal && draftDay != null &&
+                    availableEpochDay?.let { it > draftDay!! } == true
+                if (conflict) Text("可做日期不能晚于截止日期，请调整日期", color = MiuixTheme.colorScheme.error)
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TextButton("取消", onClick = { showScheduleDialog = false }, modifier = Modifier.weight(1f))
-                    TextButton("确定", onClick = {
+                    TextButton("确定", enabled = !conflict, onClick = {
                         dueEpochDay = draftDay
                         dueSecondOfDay = draftSecond
-                        reminderSecondOfDay = draftReminderSecond
                         repeatIndex = draftRepeat
+                        countdown = draftCountdown
+                        updateSchedule()
                         showScheduleDialog = false
                     }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
                 }
             }
         }
+    }
+    if (showAvailableDialog) {
+        var day by rememberSaveable { mutableStateOf(availableEpochDay) }
+        WindowDialog(show = true, title = "可做日期", onDismissRequest = { showAvailableDialog = false }) {
+            Column {
+                Column(Modifier.weight(1f, fill = false).heightIn(max = 500.dp).verticalScroll(rememberScrollState())) {
+                    TaskCalendarPicker(date = day?.let(LocalDate::ofEpochDay), onDateChange = { day = it?.toEpochDay() })
+                }
+                val conflict = day != null && dueEpochDay?.let { day!! > it } == true
+                if (conflict) Text("可做日期不能晚于截止日期，请调整日期", color = MiuixTheme.colorScheme.error)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TextButton("取消", onClick = { showAvailableDialog = false }, modifier = Modifier.weight(1f))
+                    TextButton("确定", enabled = !conflict, onClick = {
+                        availableEpochDay = day
+                        val selected = day?.let(LocalDate::ofEpochDay)
+                        editQueue?.update { it.copy(availableDate = selected) }
+                        dateConflict = false
+                        showAvailableDialog = false
+                    }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
+                }
+            }
+        }
+    }
+    if (showReminderDialog) {
+        var day by rememberSaveable { mutableStateOf(reminderEpochDay ?: LocalDate.now().toEpochDay()) }
+        var second by rememberSaveable { mutableStateOf(reminderSecondOfDay ?: LocalTime.of(9, 0).toSecondOfDay()) }
+        var showTime by rememberSaveable { mutableStateOf(false) }
+        WindowDialog(show = true, title = "提醒日期和时间", onDismissRequest = { showReminderDialog = false }) {
+            Column {
+                Column(Modifier.weight(1f, fill = false).heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    TaskCalendarPicker(date = LocalDate.ofEpochDay(day), onDateChange = { if (it != null) day = it.toEpochDay() }, canClear = false)
+                    BasicComponent(title = "提醒时间", summary = LocalTime.ofSecondOfDay(second.toLong()).toString().take(5), onClick = { showTime = true })
+                }
+                val reminderInPast = !LocalDate.ofEpochDay(day)
+                    .atTime(LocalTime.ofSecondOfDay(second.toLong())).isAfter(LocalDateTime.now())
+                if (reminderInPast) Text("提醒时间已过，请选择未来的时间", color = MiuixTheme.colorScheme.error)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton("清除", onClick = {
+                        reminderEpochDay = null
+                        reminderSecondOfDay = null
+                        updateSchedule()
+                        showReminderDialog = false
+                    }, modifier = Modifier.weight(1f))
+                    TextButton("取消", onClick = { showReminderDialog = false }, modifier = Modifier.weight(1f))
+                    TextButton("确定", enabled = !reminderInPast, onClick = {
+                        reminderEpochDay = day
+                        reminderSecondOfDay = second
+                        updateSchedule()
+                        showReminderDialog = false
+                    }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
+                }
+            }
+        }
+        if (showTime) TimeWheelDialog(title = "提醒时间", initialTime = LocalTime.ofSecondOfDay(second.toLong()), canClear = false,
+            onDismiss = { showTime = false }, onClear = {}, onConfirm = { second = it.toSecondOfDay(); showTime = false })
     }
     if (showDeleteDialog && existing != null) {
         Dialog(onDismissRequest = { showDeleteDialog = false }) {

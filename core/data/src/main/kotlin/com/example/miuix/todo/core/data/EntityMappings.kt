@@ -10,6 +10,7 @@ import com.example.miuix.todo.core.database.HabitNoteEntity
 import com.example.miuix.todo.core.model.CalendarEvent
 import com.example.miuix.todo.core.model.Task
 import com.example.miuix.todo.core.model.TaskList
+import com.example.miuix.todo.core.model.TaskMode
 import com.example.miuix.todo.core.model.TaskPriority
 import com.example.miuix.todo.core.model.TaskStatus
 import com.example.miuix.todo.core.model.Tag
@@ -33,6 +34,7 @@ internal fun Task.toEntity() = TaskEntity(
     dueEpochMillis = dueTime?.toEpochMillis(), repeatRule = repeatRule,
     tagIds = tagIds.joinToString(","), reminderEpochMillis = reminderAt?.toEpochMillis(),
     createdEpochMillis = createdAt.toEpochMillis(), updatedEpochMillis = updatedAt.toEpochMillis(),
+    mode = mode.name, availableEpochDay = availableDate?.toEpochDay(), showCountdown = showCountdown,
 )
 
 internal fun TaskEntity.toModel() = Task(
@@ -42,6 +44,7 @@ internal fun TaskEntity.toModel() = Task(
     repeatRule = repeatRule, tagIds = tagIds.split(',').filter(String::isNotBlank).toSet(),
     reminderAt = reminderEpochMillis?.toLocalDateTime(), createdAt = createdEpochMillis.toLocalDateTime(),
     updatedAt = updatedEpochMillis.toLocalDateTime(),
+    mode = TaskMode.valueOf(mode), availableDate = availableEpochDay?.let(LocalDate::ofEpochDay), showCountdown = showCountdown,
 )
 
 internal fun TaskListEntity.toModel() = TaskList(id = id, name = name, color = color)

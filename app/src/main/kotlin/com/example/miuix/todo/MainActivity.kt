@@ -58,6 +58,7 @@ import com.example.miuix.todo.core.domain.AppSettingsRepository
 import com.example.miuix.todo.core.domain.HabitRepository
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.miuix.todo.core.navigation.TodoRoute
+import com.example.miuix.todo.core.model.TaskMode
 import com.example.miuix.todo.core.model.AppSettings
 import com.example.miuix.todo.core.model.AppThemeMode
 import com.example.miuix.todo.core.model.Task
@@ -391,6 +392,7 @@ private fun MainShell(
                 initialEpochDay = defaults.epochDay,
                 initialListId = defaults.listId,
                 initialTagId = defaults.tagId,
+                initialMode = defaults.initialMode,
                 show = newTask != null,
                 onDismissRequest = { newTask = null },
                 onDismissFinished = { retainedNewTask = null },
@@ -402,10 +404,13 @@ private fun MainShell(
 private val NewTaskDefaultsSaver = mapSaver<TodoRoute.EditTask?>(
     save = { defaults ->
         if (defaults == null) emptyMap()
-        else mapOf("date" to defaults.epochDay, "list" to defaults.listId, "tag" to defaults.tagId)
+        else mapOf("date" to defaults.epochDay, "list" to defaults.listId, "tag" to defaults.tagId, "mode" to defaults.initialMode.name)
     },
     restore = { saved ->
         if (saved.isEmpty()) null
-        else TodoRoute.EditTask(epochDay = saved["date"] as Long?, listId = saved["list"] as String?, tagId = saved["tag"] as String?)
+        else TodoRoute.EditTask(
+            epochDay = saved["date"] as Long?, listId = saved["list"] as String?, tagId = saved["tag"] as String?,
+            initialMode = TaskMode.entries.firstOrNull { it.name == (saved["mode"] as? String) } ?: TaskMode.NORMAL,
+        )
     },
 )

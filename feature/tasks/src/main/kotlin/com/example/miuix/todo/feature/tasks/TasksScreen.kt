@@ -61,6 +61,7 @@ import com.example.miuix.todo.core.domain.TaskRepository
 import com.example.miuix.todo.core.model.INBOX_LIST_ID
 import com.example.miuix.todo.core.model.Task
 import com.example.miuix.todo.core.model.TaskQuery
+import com.example.miuix.todo.core.model.TaskMode
 import com.example.miuix.todo.core.model.TaskStatus
 import com.example.miuix.todo.core.navigation.TodoRoute
 import java.time.LocalDateTime
@@ -220,6 +221,11 @@ fun TasksScreen(
                     else -> null
                 },
                 tagId = categoryId.takeIf { view == TaskView.TAG },
+                initialMode = when (view) {
+                    TaskView.LATER -> TaskMode.LATER
+                    TaskView.RECORD -> TaskMode.RECORD
+                    else -> TaskMode.NORMAL
+                },
             ),
         )
     }
@@ -313,6 +319,8 @@ fun TasksScreen(
                             listName = listNames[task.listId].orEmpty(),
                             children = childrenByParent[task.id].orEmpty(),
                             today = today,
+                            now = now,
+                            onRestore = { scope.launch { repository.update(task.copy(mode = TaskMode.NORMAL, availableDate = null)) } },
                             onToggle = toggle@{
                                 if (task.id in completing) return@toggle
                                 if (isActive) {
@@ -358,6 +366,8 @@ fun TasksScreen(
                                 text = when {
                                     query.isNotEmpty() -> "没有找到匹配的任务"
                                     view == TaskView.REMINDERS -> "没有即将到来的任务提醒"
+                                    view == TaskView.LATER -> "没有以后再做的任务"
+                                    view == TaskView.RECORD -> "还没有记录"
                                     view == TaskView.ARCHIVED -> "没有已放弃的任务"
                                     else -> "暂时没有任务"
                                 },
@@ -377,7 +387,11 @@ fun TasksScreen(
                 view = view,
                 categoryId = categoryId,
                 taskCount = { type, id ->
-                    if (type == TaskView.REMINDERS) reminders.size else sections.tasksFor(type, id).size
+                    when (type) {
+                        TaskView.REMINDERS -> reminders.size
+                        TaskView.RECORD -> sections.tasksFor(type, id).size
+                        else -> sections.tasksFor(type, id).count { !it.isRecord }
+                    }
                 },
                 onSelect = ::selectView,
                 onSearch = {

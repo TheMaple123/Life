@@ -50,11 +50,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.miuix.todo.core.designsystem.taskCountdown
 import com.example.miuix.todo.core.domain.TaskRepository
 import com.example.miuix.todo.core.model.TaskQuery
 import com.example.miuix.todo.core.model.TaskStatus
 import java.time.LocalDate
+import java.time.LocalDateTime
 import kotlin.math.abs
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
@@ -119,7 +122,11 @@ private fun CalendarContent(
     onCreateEvent: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val today = LocalDate.now()
+    var now by remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) { now = LocalDateTime.now(); delay(30_000) }
+    }
+    val today = now.toLocalDate()
     var dateAnchor by rememberSaveable { mutableLongStateOf(today.toEpochDay()) }
     var monthPreferred by rememberSaveable { mutableStateOf(true) }
     val expanded = canShowMonth && monthPreferred
@@ -222,7 +229,8 @@ private fun CalendarContent(
                 }
                 items(dayTasks, key = { "task-${it.id}" }) { task ->
                     val status = if (task.status == TaskStatus.COMPLETED) "已完成" else "待办"
-                    AgendaCard(task.title, "${selected.displayDate()} · $status", colors.accent) { onEditTask(task.id) }
+                    val countdown = taskCountdown(task, now, selected)
+                    AgendaCard(task.title, "${selected.displayDate()} · $status", colors.accent, countdown?.text, countdown?.urgent == true) { onEditTask(task.id) }
                 }
                 if (dayEvents.isEmpty() && dayTasks.isEmpty()) {
                     item(key = "empty") {
@@ -298,19 +306,20 @@ private fun CalendarHeader(
 }
 
 @Composable
-private fun AgendaCard(title: String, subtitle: String, dotColor: Color, onClick: () -> Unit) {
+private fun AgendaCard(title: String, subtitle: String, dotColor: Color, countdown: String? = null, urgent: Boolean = false, onClick: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth(), onClick = onClick) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 13.dp)) {
             Box(Modifier.padding(top = 8.dp, end = 10.dp).size(6.dp).background(dotColor, CircleShape))
-            AgendaText(title, subtitle, modifier = Modifier.weight(1f))
+            AgendaText(title, subtitle, modifier = Modifier.weight(1f), countdown = countdown, urgent = urgent)
         }
     }
 }
 
 @Composable
-private fun AgendaText(title: String, subtitle: String, modifier: Modifier = Modifier.padding(16.dp)) {
+private fun AgendaText(title: String, subtitle: String, modifier: Modifier = Modifier.padding(16.dp), countdown: String? = null, urgent: Boolean = false) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        if (countdown != null) Text(countdown, color = if (urgent) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 13.sp)
         Text(subtitle, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 13.sp)
     }
 }

@@ -214,7 +214,7 @@ internal fun TaskSidebarOverlay(
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             ) {
-                                for (type in listOf(TaskView.ALL, TaskView.TODAY, TaskView.NEXT_SEVEN_DAYS, TaskView.INBOX)) {
+                                for (type in listOf(TaskView.ALL, TaskView.TODAY, TaskView.NEXT_SEVEN_DAYS, TaskView.INBOX, TaskView.LATER, TaskView.RECORD)) {
                                     item(key = type.name) {
                                         SidebarDestination(type, view, taskCount(type, null)) { onSelect(type, null) }
                                     }
@@ -337,12 +337,14 @@ private fun SidebarIconButton(icon: ImageVector, label: String, onClick: () -> U
 }
 
 @Composable
-private fun SidebarDestination(type: TaskView, view: TaskView, count: Int, onClick: () -> Unit) {
+private fun SidebarDestination(type: TaskView, view: TaskView, count: Int?, onClick: () -> Unit) {
     val icon = when (type) {
         TaskView.ALL -> MiuixIcons.All
         TaskView.TODAY -> MiuixIcons.Months
         TaskView.NEXT_SEVEN_DAYS -> MiuixIcons.Weeks
         TaskView.INBOX -> MiuixIcons.Folder
+        TaskView.LATER -> MiuixIcons.Alarm
+        TaskView.RECORD -> MiuixIcons.Edit
         TaskView.COMPLETED -> MiuixIcons.Basic.Check
         TaskView.ARCHIVED -> MiuixIcons.Basic.Close
         else -> MiuixIcons.ListView

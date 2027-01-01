@@ -1,10 +1,9 @@
 package com.example.miuix.todo.feature.home
 
+import com.example.miuix.todo.core.domain.effectiveDeadline
 import com.example.miuix.todo.core.model.Task
 import com.example.miuix.todo.core.model.TaskStatus
 import java.time.LocalDateTime
-import java.time.LocalTime
-import java.time.temporal.ChronoUnit
 
 internal data class HomeOverview(
     val completed: Int,
@@ -18,9 +17,10 @@ internal data class HomeOverview(
 }
 
 internal fun List<Task>.toOverview(now: LocalDateTime): HomeOverview {
-    val topLevel = filter { it.parentId == null && it.status != TaskStatus.ARCHIVED }
+    val topLevel = filter { it.parentId == null && !it.isRecord && it.status != TaskStatus.ARCHIVED }
     val active = topLevel.filter { it.status == TaskStatus.ACTIVE }
-    val deadlines = active.associateWith { it.effectiveDeadline(now) }
+    val available = active.filterNot { it.isDeferred(now.toLocalDate()) }
+    val deadlines = available.associateWith { it.effectiveDeadline(now) }
     val soonLimit = now.plusHours(24)
     return HomeOverview(
         completed = topLevel.count { it.status == TaskStatus.COMPLETED },
@@ -29,28 +29,13 @@ internal fun List<Task>.toOverview(now: LocalDateTime): HomeOverview {
         dueSoon = deadlines.values.count { deadline ->
             deadline != null && !deadline.isBefore(now) && !deadline.isAfter(soonLimit)
         },
-        upcomingTasks = active.sortedWith(
+        upcomingTasks = available.sortedWith(
             compareBy<Task> { deadlines[it] == null }.thenBy { deadlines[it] }.thenBy { it.createdAt },
         )
             .take(4)
             .map { task -> task.projectDeadline(deadlines[task]) },
-        childrenByParent = filter { it.parentId != null }.groupBy { requireNotNull(it.parentId) },
+        childrenByParent = filter { it.parentId != null && !it.isRecord }.groupBy { requireNotNull(it.parentId) },
     )
-}
-
-internal fun Task.effectiveDeadline(now: LocalDateTime): LocalDateTime? {
-    val initial = dueTime ?: dueDate?.atTime(LocalTime.MAX) ?: return null
-    val today = now.toLocalDate()
-    if (!initial.toLocalDate().isBefore(today)) return initial
-    val date = when (repeatRule) {
-        "DAILY" -> today
-        "WEEKLY" -> {
-            val daysSinceStart = ChronoUnit.DAYS.between(initial.toLocalDate(), today)
-            today.plusDays((7L - daysSinceStart % 7L) % 7L)
-        }
-        else -> return initial
-    }
-    return date.atTime(initial.toLocalTime())
 }
 
 private fun Task.projectDeadline(deadline: LocalDateTime?): Task {

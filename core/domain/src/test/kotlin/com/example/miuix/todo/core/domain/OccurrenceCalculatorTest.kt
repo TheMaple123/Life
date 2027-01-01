@@ -1,6 +1,7 @@
 package com.example.miuix.todo.core.domain
 
 import com.example.miuix.todo.core.model.Task
+import com.example.miuix.todo.core.model.TaskMode
 import java.time.LocalDate
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -31,5 +32,20 @@ class OccurrenceCalculatorTest {
 
         assertTrue(OccurrenceCalculator.occursOn(task, start.plusWeeks(2)))
         assertFalse(OccurrenceCalculator.occursOn(task, start.plusDays(1)))
+    }
+    @Test
+    fun recordsNeverOccurOnCalendar() {
+        val task = Task(listId = "inbox", title = "record", dueDate = start, mode = TaskMode.RECORD)
+        assertFalse(OccurrenceCalculator.occursOn(task, start))
+    }
+
+    @Test
+    fun deferredTasksBecomeAvailableOnTheirDate() {
+        val task = Task(listId = "inbox", title = "later", dueDate = start, repeatRule = "DAILY", mode = TaskMode.LATER, availableDate = start.plusDays(2))
+        assertFalse(task.isDeferred(start.plusDays(2)))
+        assertTrue(task.isDeferred(start.plusDays(1)))
+        assertFalse(OccurrenceCalculator.occursOn(task, start.plusDays(1)))
+        assertTrue(OccurrenceCalculator.occursOn(task, start.plusDays(2)))
+        assertTrue(task.copy(availableDate = null).isDeferred(start.plusYears(1)))
     }
 }

@@ -52,12 +52,12 @@ import top.yukonga.miuix.kmp.basic.NumberPicker
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Alarm
 import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Refresh
 import top.yukonga.miuix.kmp.icon.extended.Stopwatch
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
@@ -72,19 +72,12 @@ private val LunarDayNames = listOf(
     "廿一", "廿二", "廿三", "廿四", "廿五", "廿六", "廿七", "廿八", "廿九", "三十",
 )
 
-/** State stays with the editor; this component only owns month navigation and transient dialogs. */
 @Composable
-internal fun TaskSchedulePicker(
+internal fun TaskCalendarPicker(
     date: LocalDate?,
-    time: LocalTime?,
-    reminderTime: LocalTime?,
-    repeatIndex: Int,
     onDateChange: (LocalDate?) -> Unit,
-    onTimeChange: (LocalTime?) -> Unit,
-    onReminderTimeChange: (LocalTime?) -> Unit,
-    onRepeatChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    inDialog: Boolean = false,
+    canClear: Boolean = true,
 ) {
     val today = LocalDate.now()
     val pager = rememberPagerState(
@@ -93,7 +86,6 @@ internal fun TaskSchedulePicker(
     )
     val scope = rememberCoroutineScope()
     val month = FirstPickerMonth.plusMonths(pager.currentPage.toLong())
-    var picker by rememberSaveable { mutableStateOf<TimePickerTarget?>(null) }
 
     LaunchedEffect(date) {
         val page = date?.let(::pickerMonthPage) ?: return@LaunchedEffect
@@ -140,9 +132,37 @@ internal fun TaskSchedulePicker(
         ) { page ->
             ScheduleMonthGrid(FirstPickerMonth.plusMonths(page.toLong()), date, today, onDateChange)
         }
+        if (date != null && canClear) {
+            TextButton(
+                text = "清除日期",
+                onClick = { onDateChange(null) },
+                modifier = Modifier.align(Alignment.End).padding(top = 8.dp),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun TaskSchedulePicker(
+    date: LocalDate?,
+    time: LocalTime?,
+    repeatIndex: Int,
+    onDateChange: (LocalDate?) -> Unit,
+    onTimeChange: (LocalTime?) -> Unit,
+    onRepeatChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    inDialog: Boolean = false,
+    showCountdown: Boolean = false,
+    onCountdownChange: (Boolean) -> Unit = {},
+) {
+    var showTime by rememberSaveable { mutableStateOf(false) }
+    Column(modifier = modifier.fillMaxWidth()) {
+        TaskCalendarPicker(date = date, onDateChange = onDateChange)
         Card(modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) {
-            ScheduleRow("时间", time?.formatTime() ?: "无", MiuixIcons.Stopwatch) { picker = TimePickerTarget.DUE }
-            ScheduleRow("提醒", reminderTime?.formatTime() ?: "无", MiuixIcons.Alarm) { picker = TimePickerTarget.REMINDER }
+            ScheduleRow("时间", time?.formatTime() ?: "无", MiuixIcons.Stopwatch) { showTime = true }
+            if (date != null) {
+                SwitchPreference(title = "显示为倒计时", checked = showCountdown, onCheckedChange = onCountdownChange)
+            }
             if (inDialog) {
                 WindowDropdownPreference(
                     title = "重复", items = listOf("无", "每天", "每周"), selectedIndex = repeatIndex.coerceIn(0, 2),
@@ -151,39 +171,25 @@ internal fun TaskSchedulePicker(
                 )
             } else {
                 OverlayDropdownPreference(
-                    title = "重复",
-                    items = listOf("无", "每天", "每周"),
-                    selectedIndex = repeatIndex.coerceIn(0, 2),
+                    title = "重复", items = listOf("无", "每天", "每周"), selectedIndex = repeatIndex.coerceIn(0, 2),
                     onSelectedIndexChange = onRepeatChange,
                     startAction = { Icon(MiuixIcons.Refresh, contentDescription = null, tint = MiuixTheme.colorScheme.onSurfaceVariantActions) },
                 )
             }
         }
-        if (date != null) {
-            TextButton(
-                text = "清除日期",
-                onClick = { onDateChange(null) },
-                modifier = Modifier.align(Alignment.End).padding(top = 8.dp),
-            )
-        }
     }
-
-    val currentTarget = picker
-    if (currentTarget != null) {
-        val current = if (currentTarget == TimePickerTarget.DUE) time else reminderTime
+    if (showTime) {
         TimeWheelDialog(
-            title = if (currentTarget == TimePickerTarget.DUE) "选择时间" else "选择提醒时间",
-            initialTime = current ?: if (currentTarget == TimePickerTarget.REMINDER) LocalTime.of(9, 0) else LocalTime.now().withSecond(0).withNano(0),
-            canClear = current != null,
-            onDismiss = { picker = null },
+            title = "选择时间", initialTime = time ?: LocalTime.now().withSecond(0).withNano(0),
+            canClear = time != null, onDismiss = { showTime = false },
             onClear = {
-                if (currentTarget == TimePickerTarget.DUE) onTimeChange(null) else onReminderTimeChange(null)
-                picker = null
+                onTimeChange(null)
+                showTime = false
             },
             onConfirm = {
                 if (date == null) onDateChange(LocalDate.now())
-                if (currentTarget == TimePickerTarget.DUE) onTimeChange(it) else onReminderTimeChange(it)
-                picker = null
+                onTimeChange(it)
+                showTime = false
             },
         )
     }
@@ -270,10 +276,8 @@ private fun ScheduleRow(title: String, value: String, icon: ImageVector, onClick
     )
 }
 
-private enum class TimePickerTarget { DUE, REMINDER }
-
 @Composable
-private fun TimeWheelDialog(
+internal fun TimeWheelDialog(
     title: String,
     initialTime: LocalTime,
     canClear: Boolean,

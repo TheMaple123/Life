@@ -2,6 +2,7 @@ package com.example.miuix.todo.feature.tasks
 
 import com.example.miuix.todo.core.model.INBOX_LIST_ID
 import com.example.miuix.todo.core.model.Task
+import com.example.miuix.todo.core.model.TaskMode
 import com.example.miuix.todo.core.model.TaskStatus
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
@@ -87,5 +88,19 @@ class TaskSectionsTest {
         assertEquals(TaskListGroups(listOf(archived), emptyList()), sections.groupsFor(TaskView.ARCHIVED, null, ""))
         assertEquals(TaskListGroups(listOf(completed, outside), emptyList()), sections.groupsFor(TaskView.COMPLETED, null, ""))
         assertEquals(TaskListGroups(emptyList(), emptyList()), sections.groupsFor(TaskView.REMINDERS, null, "review"))
+    }
+    @Test
+    fun recordsStayFindableAndDeferredTasksBecomeAvailable() {
+        val base = Task(id = "base", listId = INBOX_LIST_ID, title = "base", dueDate = today, tagIds = setOf("tag"))
+        val record = base.copy(id = "record", mode = TaskMode.RECORD, status = TaskStatus.COMPLETED)
+        val later = base.copy(id = "later", mode = TaskMode.LATER, availableDate = today.plusDays(1))
+        val sections = TaskSections(listOf(record, later), today)
+        assertEquals(listOf(record), sections.tasksFor(TaskView.RECORD))
+        assertEquals(listOf(record), sections.groupsFor(TaskView.LIST, INBOX_LIST_ID, "base").main.filter { it.isRecord })
+        assertEquals(listOf(record), sections.groupsFor(TaskView.TAG, "tag", "base").main.filter { it.isRecord })
+        assertEquals(emptyList<Task>(), sections.groupsFor(TaskView.ALL, null, "base").finished)
+        assertEquals(emptyList<Task>(), sections.tasksFor(TaskView.TODAY))
+        assertEquals(listOf(later), sections.tasksFor(TaskView.LATER))
+        assertEquals(emptyList<Task>(), TaskSections(listOf(record, later), today.plusDays(1)).tasksFor(TaskView.LATER))
     }
 }

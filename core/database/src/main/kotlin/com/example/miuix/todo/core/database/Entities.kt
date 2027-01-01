@@ -24,6 +24,9 @@ data class TaskEntity(
     val reminderEpochMillis: Long?,
     val createdEpochMillis: Long,
     val updatedEpochMillis: Long,
+    @ColumnInfo(defaultValue = "'NORMAL'") val mode: String = "NORMAL",
+    val availableEpochDay: Long? = null,
+    @ColumnInfo(defaultValue = "0") val showCountdown: Boolean = false,
 )
 
 @Entity(tableName = "calendar_events")

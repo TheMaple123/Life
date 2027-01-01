@@ -64,7 +64,7 @@ internal fun observeCalendarEvents(repository: TaskRepository, page: Int, expand
 }
 
 internal class CalendarTasks(tasks: List<Task>) {
-    private val datedTasks = tasks.filter { it.parentId == null && it.dueDate != null }
+    private val datedTasks = tasks.filter { it.parentId == null && !it.isRecord && it.dueDate != null }
     private val byDate = datedTasks.groupBy { it.dueDate }
     private val recurring = datedTasks.filter { it.repeatRule == "DAILY" || it.repeatRule == "WEEKLY" }
 
